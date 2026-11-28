@@ -98,6 +98,14 @@ export type MessageActionInput = Pick<
   sessionKey?: string;
   /** @internal Durable session key for source-reply transcript mirrors. */
   sourceReplySessionKey?: string;
+  /**
+   * @internal The session's own route for transcript mirroring when the turn has no channel
+   * ingress (WebChat or inter-session). Never used for authorization or delivery.
+   */
+  sourceReplyMirrorContext?: {
+    toolContext: ChannelThreadingToolContext;
+    requesterAccountId?: string;
+  };
   agentId?: string;
   /** @internal The Gateway owns this call and may use its active gateway-mode adapter directly. */
   gatewayOwnedDelivery?: boolean;

@@ -49,3 +49,27 @@ export function buildMessageToolDeliveryFingerprint(params: {
   );
   return sha256Base64UrlPrefix(canonical, 24);
 }
+
+/** Keep an explicit key; else reuse a failed attempt's generated key or mint a run-scoped one. */
+export function resolveMessageToolIdempotencyKey(params: {
+  action: ChannelMessageActionName;
+  params: Record<string, unknown>;
+  runId: string | undefined;
+  toolCallId: string;
+  failedKeys: Map<string, string>;
+  nextCounter: () => number;
+}): { fingerprint?: string; key?: string } {
+  const explicit = normalizeOptionalString(params.params.idempotencyKey);
+  if (explicit || !params.runId) {
+    return { key: explicit };
+  }
+  const fingerprint = buildMessageToolDeliveryFingerprint(params);
+  const failed = params.failedKeys.get(fingerprint);
+  if (failed) {
+    return { fingerprint, key: failed };
+  }
+  const operationId =
+    normalizeMessageToolIdempotencyKeyPart(params.toolCallId) ?? String(params.nextCounter());
+  const runId = normalizeMessageToolIdempotencyKeyPart(params.runId) ?? params.runId;
+  return { fingerprint, key: `${runId}:message-tool:${fingerprint}:${operationId}` };
+}

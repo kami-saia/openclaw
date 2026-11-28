@@ -87,7 +87,12 @@ async function withLocalSource(
     sendDiscord: ReturnType<typeof createDiscordSender>;
     capture: () => Promise<ReturnType<typeof createCommitTurn>>;
   }) => Promise<void>,
-  options: { prepared?: boolean; finalByDefault?: boolean; preparedText?: string } = {},
+  options: {
+    prepared?: boolean;
+    finalByDefault?: boolean;
+    preparedText?: string;
+    webchat?: boolean;
+  } = {},
 ) {
   await withOpenClawTestState(
     { layout: "state-only", prefix: "local-source-reply-" },
@@ -186,8 +191,8 @@ async function withLocalSource(
         agentId: "main",
         sessionKey,
         runId,
-        requesterAccountId: "default",
-        toolContext: source,
+        // WebChat turns have no channel ingress, so their capability carries no source.
+        ...(options.webchat ? {} : { requesterAccountId: "default", toolContext: source }),
       });
       try {
         await run({
@@ -199,7 +204,7 @@ async function withLocalSource(
             ...buildEmbeddedAttemptToolRunContext({
               messageToolFinalByDefault: options.finalByDefault,
             }),
-            ...source,
+            ...(options.webchat ? { currentChannelProvider: "webchat" } : source),
             agentId: "main",
             agentSessionKey: sessionKey,
             runSessionKey: sessionKey,
@@ -439,4 +444,21 @@ it.each([
     await mergeSessionTranscriptContext({ ...scope, ctx });
     expect(ctx.InboundHistory).toEqual([request]);
   });
+});
+
+it("mirrors a WebChat turn's send to the session's own channel into history", async () => {
+  await withLocalSource(
+    "automatic",
+    async ({ tool, scope }) => {
+      await tool.execute("send-webchat", { action: "send", target: "12345", message: "62" });
+      const messages = (await loadTranscriptEvents(scope)).map(readTranscriptEventMessage);
+      expect(messages.filter((message) => message?.role === "assistant")).toMatchObject([
+        {
+          content: [{ type: "text", text: "62" }],
+          model: "delivery-mirror",
+        },
+      ]);
+    },
+    { webchat: true },
+  );
 });

@@ -706,10 +706,16 @@ export async function executeMessageSend(ctx: ResolvedActionContext): Promise<Me
         cfg,
         accountId,
         agentId,
-        currentAccountId: input.messageActionAuthorization?.requesterAccountId,
+        // A channel turn's capability owns the source; otherwise only the session's own route can
+        // match, so a confirmed send back to it reaches history like a MEDIA reply.
+        currentAccountId: input.messageActionAuthorization?.toolContext
+          ? input.messageActionAuthorization.requesterAccountId
+          : input.sourceReplyMirrorContext?.requesterAccountId,
         sessionKey: input.sourceReplySessionKey ?? input.sessionKey,
         sessionId: input.sessionId,
-        toolContext: input.messageActionAuthorization?.toolContext,
+        toolContext:
+          input.messageActionAuthorization?.toolContext ??
+          input.sourceReplyMirrorContext?.toolContext,
         idempotencyKey: ctx.idempotencyKey,
         sourceReplyFinal: input.sourceReplyFinal,
         toolCallId: input.sourceReplyToolCallId,
