@@ -1,5 +1,6 @@
 import { isHttpsUrl, isHttpUrl } from "@openclaw/net-policy/url-protocol";
 import { z } from "zod";
+import { SecretRefSchema } from "./zod-schema.secret-input.js";
 import { sensitive } from "./zod-schema.sensitive.js";
 
 const HttpUrlSchema = z.string().url().refine(isHttpUrl, "Expected http:// or https:// URL");
@@ -21,12 +22,24 @@ function createMcpSensitiveRecordSchema() {
     .optional();
 }
 
+/** Stdio env values may also be SecretRefs, resolved into the runtime snapshot before spawn. */
+function createMcpEnvRecordSchema() {
+  return z
+    .record(
+      z.string(),
+      z
+        .union([z.string().register(sensitive), z.number(), z.boolean(), SecretRefSchema])
+        .register(sensitive),
+    )
+    .optional();
+}
+
 export const McpServerSchema = z
   .object({
     enabled: z.boolean().optional(),
     command: z.string().optional(),
     args: z.array(z.string()).optional(),
-    env: createMcpSensitiveRecordSchema(),
+    env: createMcpEnvRecordSchema(),
     cwd: z.string().optional(),
     url: HttpUrlSchema.optional(),
     transport: z

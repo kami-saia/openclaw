@@ -124,6 +124,10 @@ Source generation fails if a present channel secret-contract artifact cannot loa
 
 - `memory.search.remote.apiKey`
 
+#### `mcp`
+
+- `mcp.servers.*.env.*`
+
 #### `models`
 
 - `models.providers.*.apiKey`

@@ -475,6 +475,39 @@ function collectCronAssignments(params: ConfigCollectorParams): void {
   });
 }
 
+/** Collects explicit SecretRef values from stdio MCP server env maps. */
+export function collectMcpServerEnvAssignments(params: ConfigCollectorParams): void {
+  const servers = params.config.mcp?.servers;
+  if (!isRecord(servers)) {
+    return;
+  }
+  const collect = createConfigSecretInputCollector(params);
+  for (const [name, server] of Object.entries(servers)) {
+    if (!isRecord(server) || !isRecord(server.env)) {
+      continue;
+    }
+    const env = server.env;
+    const serverPath = appendConfigPathSegment("mcp.servers", name);
+    for (const key of Object.keys(env)) {
+      // Plain strings keep their existing env-template semantics; only explicit refs resolve here.
+      if (!isRecord(env[key])) {
+        continue;
+      }
+      collect(env, key, appendConfigPathSegment(`${serverPath}.env`, key), {
+        active: server.enabled !== false,
+        inactiveReason: "MCP server is disabled.",
+        owner: {
+          ownerKind: "capability",
+          ownerId: `mcp-server:${name}`,
+          requiredForGateway: false,
+          disposition: "isolate",
+          contract: server,
+        },
+      });
+    }
+  }
+}
+
 /** Collects SecretRef assignments from core non-plugin config surfaces. */
 export function collectCoreConfigAssignments(params: {
   config: OpenClawConfig;
@@ -529,5 +562,6 @@ export function collectCoreConfigAssignments(params: {
   collectMessagesTtsAssignments(params);
   collectAgentTtsAssignments(params);
   collectCronAssignments(params);
+  collectMcpServerEnvAssignments(params);
   collectMediaRequestAssignments(params);
 }
