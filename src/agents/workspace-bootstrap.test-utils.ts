@@ -197,5 +197,26 @@ export function registerWorkspaceBootstrapTests() {
     ] as const)("filters bootstrap files for %s", (session, expected) => {
       expect(filterBootstrapFilesForSession(mockFiles, session)).toStrictEqual(expected);
     });
+
+    // FORK: agents.defaults.privateMemorySessions re-admits MEMORY.md for listed channel keys.
+    it.each([
+      ["agent:main:discord:channel:111", "channel", ["agent:main:discord:channel:111"], true],
+      ["agent:main:discord:channel:111", "channel", ["AGENT:MAIN:DISCORD:CHANNEL:111"], true],
+      ["agent:main:discord:channel:222", "channel", ["agent:main:discord:channel:111"], false],
+      ["agent:main:discord:channel:111", "channel", undefined, false],
+      ["agent:main:discord:group:333", "group", ["agent:main:discord:group:333"], true],
+      ["agent:main:subagent:task-1", undefined, ["agent:main:subagent:task-1"], false],
+      ["agent:main:cron:daily", undefined, ["agent:main:cron:daily"], false],
+    ] as const)(
+      "private memory session %s (%s, %j) keeps MEMORY.md: %s",
+      (key, chatType, list, keeps) => {
+        const names = filterBootstrapFilesForSession(mockFiles, {
+          sessionKey: key,
+          chatType,
+          privateMemorySessions: list,
+        }).map((file) => file.name);
+        expect(names.includes("MEMORY.md")).toBe(keeps);
+      },
+    );
   });
 }

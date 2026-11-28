@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { sha256Hex } from "@openclaw/normalization-core/node-crypto";
 import type { Minimatch } from "minimatch";
-import type { ChatType } from "../channels/chat-type.js";
 import type { OptionalBootstrapFileName } from "../config/types.agent-defaults.js";
 import { pathExists } from "../infra/fs-safe.js";
 import { retainMutationAuthority } from "../infra/mutation-authority.js";
@@ -49,6 +48,10 @@ import {
   maybeWriteWorkspaceAttestation,
   runWorkspacePreparation,
 } from "./workspace-preparation.js";
+import {
+  type BootstrapSessionContext,
+  isSharedMemoryChat,
+} from "./workspace-private-memory-sessions.js";
 import {
   captureWorkspaceFilesystemEvidence,
   validateWorkspaceFilesystemEvidence,
@@ -817,12 +820,6 @@ const CRON_BOOTSTRAP_ALLOWLIST = new Set([
   DEFAULT_USER_FILENAME,
 ]);
 
-type BootstrapSessionContext = {
-  sessionKey?: string;
-  chatType?: ChatType;
-  workspaceDir?: string;
-};
-
 function filterRootMemoryBootstrapFiles(
   files: WorkspaceBootstrapFile[],
   workspaceRoot?: string,
@@ -849,13 +846,15 @@ export function filterBootstrapFilesForSession(
   files: WorkspaceBootstrapFile[],
   session?: string | BootstrapSessionContext,
 ): WorkspaceBootstrapFile[] {
-  const { sessionKey, chatType, workspaceDir }: BootstrapSessionContext =
+  const { sessionKey, chatType, workspaceDir, privateMemorySessions }: BootstrapSessionContext =
     typeof session === "string" ? { sessionKey: session } : (session ?? {});
   const isSubagent = isSubagentSessionKey(sessionKey);
   const isCron = isCronSessionKey(sessionKey);
   const effectiveChatType = chatType ?? deriveSessionChatTypeFromKey(sessionKey);
   const isNonPrivate =
-    isSubagent || isCron || effectiveChatType === "group" || effectiveChatType === "channel";
+    isSubagent ||
+    isCron ||
+    isSharedMemoryChat(effectiveChatType, sessionKey, privateMemorySessions);
   const privacyFilteredFiles = isNonPrivate
     ? filterRootMemoryBootstrapFiles(files, workspaceDir)
     : files;

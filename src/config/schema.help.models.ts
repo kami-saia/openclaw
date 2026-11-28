@@ -176,6 +176,8 @@ export const MODEL_FIELD_HELP: Record<string, string> = {
     'Controls workspace bootstrap-file injection in the embedded runtime: "always" uses normal injection (default), "continuation-skip" skips eligible continuation turns after a recorded full-bootstrap turn, and "never" disables injection. Does not control CLI-backed prompt preparation.',
   "agents.defaults.bootstrapMaxChars":
     "Max characters of each workspace bootstrap file injected into the system prompt before truncation (default: 20000).",
+  "agents.defaults.privateMemorySessions":
+    "Exact session keys of channel or group chats that only trusted operators can read. These sessions still receive the root MEMORY.md, which is otherwise withheld from channel and group chats. Subagent and cron sessions stay excluded.",
   "agents.defaults.bootstrapTotalMaxChars":
     "Max total characters across all injected workspace bootstrap files (default: 60000).",
   "agents.defaults.experimental":

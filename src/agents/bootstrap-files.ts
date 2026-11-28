@@ -296,6 +296,7 @@ async function resolveBootstrapFiles(
     sessionKey,
     chatType: params.chatType,
     workspaceDir: params.workspaceDir,
+    privateMemorySessions: params.config?.agents?.defaults?.privateMemorySessions,
   };
   const sessionAgentId =
     params.agentId ??

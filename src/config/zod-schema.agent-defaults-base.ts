@@ -79,6 +79,8 @@ export const AgentDefaultsBaseSchema = z.strictObject({
     .optional(),
   bootstrapMaxChars: z.number().int().positive().optional(),
   bootstrapTotalMaxChars: z.number().int().positive().optional(),
+  /** FORK: session keys whose channel/group chats still inject the root MEMORY.md. */
+  privateMemorySessions: z.array(z.string().min(1)).optional(),
   experimental: z
     .strictObject({
       /** Global opt-in for automatic Decision experiments; model selection is separate. */
