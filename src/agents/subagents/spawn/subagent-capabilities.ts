@@ -10,7 +10,7 @@ import {
   DEFAULT_SUBAGENT_MAX_SPAWN_DEPTH,
   isSubagentSpawnDepthAllowed,
 } from "../../../config/agent-limits.js";
-import { resolveSessionStorePathCore } from "../../../config/sessions.js";
+import { resolveSessionStorePathCore } from "../../../config/sessions/paths.js";
 import type { OpenClawConfig } from "../../../config/types.openclaw.js";
 import {
   isAcpSessionKey,
@@ -285,7 +285,7 @@ export function visibleParentInputProvenance(
 ): Pick<InputProvenance, "sourceRelation"> {
   return sourceSessionKey &&
     entry?.spawnedBy === sourceSessionKey &&
-    // Hidden subagents get the same verified-parent framing as visible children.
+    // FORK: hidden subagents get the same verified-parent framing as visible children.
     (isSubagentSessionKey(targetSessionKey) || isVisibleSpawnedSession(targetSessionKey, { entry }))
     ? { sourceRelation: "parent" }
     : {};

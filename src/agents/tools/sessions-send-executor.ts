@@ -20,12 +20,14 @@ import {
   isUnscopedSessionKeySentinel,
   normalizeAgentId,
 } from "../../routing/session-key.js";
+import { annotateInterSessionPromptText } from "../../sessions/input-provenance.js";
 import { isCronRunSessionKey, parseAgentSessionKey } from "../../sessions/session-key-utils.js";
 import { formatSystemTurnPrompt } from "../../sessions/system-turn-prompt.js";
 import { normalizeDeliveryContext } from "../../utils/delivery-context.shared.js";
 import { resolveSessionAgentId } from "../agent-scope.js";
 import { bindRequesterYieldCronAuthority } from "../cron-creator-authority-context.js";
 import { RESTART_RECOVERY_INTERRUPTION_NOTE } from "../restart-recovery-prompt.js";
+import { visibleParentInputProvenance } from "../subagents/spawn/subagent-capabilities.js";
 import { isSubagentSessionFromEntry } from "../subagents/spawn/subagent-depth-policy.js";
 import { ToolInputError } from "../tool-input-error.js";
 import { callAgentToolGatewayRequest } from "./in-process-gateway.js";
@@ -45,9 +47,7 @@ import {
 } from "./sessions-helpers.js";
 import { prepareSessionsSendCommunication } from "./sessions-send-communication.js";
 import { dispatchSessionsSendFollowup } from "./sessions-send-followup.js";
-import { isForkFireAndForget } from "./sessions-send-fork-fire-and-forget.js";
 import { sendFailure } from "./sessions-send-helpers.js";
-import { buildSessionsSendInput } from "./sessions-send-input-provenance.js";
 import {
   finishSessionsSendReply,
   prepareSessionsSendReplyContext,
@@ -446,13 +446,15 @@ export async function executeSessionsSend(
         /^cron:[^:]+:trigger$/.test(parseAgentSessionKey(requesterSessionKey)?.rest ?? "");
       let targetSession = await readSession(resolvedKey, targetAgentId);
       let targetSessionEntry = targetSession.store[targetSession.canonicalKey];
-      const sendInput = buildSessionsSendInput(message, requesterSessionKey, resolvedKey, {
-        targetEntry: targetSessionEntry,
+      const inputProvenance = {
+        kind: "inter_session" as const,
+        sourceSessionKey: requesterSessionKey,
         sourceChannel: opts?.agentChannel,
-        requesterIsSubagent,
-      });
-      const inputProvenance = sendInput.inputProvenance;
-      let dispatchMessage = sendInput.dispatchMessage;
+        sourceTool: "sessions_send",
+        ...(requesterIsSubagent ? { sourceRole: "subagent" as const } : {}),
+        ...visibleParentInputProvenance(requesterSessionKey, resolvedKey, targetSessionEntry),
+      };
+      let dispatchMessage = annotateInterSessionPromptText(message, inputProvenance);
       let targetAcpMeta = await readAcpSessionMetaForEntryAsync({
         sessionKey: targetSession.canonicalKey,
         agentId: targetSession.agentId,
@@ -649,7 +651,7 @@ export async function executeSessionsSend(
             });
           },
         };
-        const preparedReplyContext = prepareSessionsSendReplyContext({
+        const replyContext = prepareSessionsSendReplyContext({
           requesterTarget: requesterSession,
           requesterSessionId: opts?.agentSessionId,
           callerOwnsCompletion:
@@ -673,11 +675,6 @@ export async function executeSessionsSend(
             requesterChannel: opts?.agentChannel,
           },
         });
-        // FORK(fire-and-forget): one-way contract; the target replies on its own
-        // channel. replyMode === undefined disables the announce-back flow.
-        const replyContext = isForkFireAndForget()
-          ? { ...preparedReplyContext, replyMode: undefined }
-          : preparedReplyContext;
         const { start, completion, registryCompletion, watchField } =
           await dispatchSessionsSendFollowup(startParams, replyContext, {
             message,
