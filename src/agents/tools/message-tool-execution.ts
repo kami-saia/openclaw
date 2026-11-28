@@ -543,7 +543,7 @@ function* createMessageToolSteps(
         trustedToolContext: trustedTurnContext?.toolContext,
         toolContext,
         currentChannelProvider: options?.currentChannelProvider,
-        agentAccountId,
+        accountIds: [agentAccountId, effectiveCurrentChannel.accountId],
       });
       const actionParams = actionIdempotencyKey
         ? { ...params, idempotencyKey: actionIdempotencyKey }

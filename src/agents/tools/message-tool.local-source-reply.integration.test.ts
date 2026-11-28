@@ -210,7 +210,7 @@ async function withLocalSource(
             runSessionKey: sessionKey,
             sessionId,
             runId,
-            agentAccountId: "default",
+            ...(options.webchat ? {} : { agentAccountId: "default" }),
             messageActionTurnCapability: capability,
             sourceReplyDeliveryMode: mode,
           }),
@@ -460,5 +460,29 @@ it("mirrors a WebChat turn's send to the session's own channel into history", as
       ]);
     },
     { webchat: true },
+  );
+});
+
+it.each([
+  { target: "12345", text: "63" },
+  { target: "channel:12345", text: "64" },
+])("mirrors a WebChat turn's prepared core send to $target", async ({ target, text }) => {
+  await withLocalSource(
+    "automatic",
+    async ({ tool, scope, sendDiscord }) => {
+      const result = await tool.execute("send-webchat-core", {
+        action: "send",
+        channel: "discord",
+        target,
+        message: text,
+      });
+      expect(result.details).toMatchObject({ via: "direct", deliveryStatus: "sent" });
+      expect(sendDiscord).toHaveBeenCalledOnce();
+      const messages = (await loadTranscriptEvents(scope)).map(readTranscriptEventMessage);
+      expect(messages.filter((message) => message?.role === "assistant")).toMatchObject([
+        { content: [{ type: "text", text }] },
+      ]);
+    },
+    { webchat: true, prepared: true },
   );
 });

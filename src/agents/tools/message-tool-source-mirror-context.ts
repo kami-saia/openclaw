@@ -1,4 +1,5 @@
 import type { ChannelThreadingToolContext } from "../../channels/plugins/types.core.js";
+import { normalizeAccountId } from "../../routing/account-id.js";
 import { INTERNAL_MESSAGE_CHANNEL, normalizeMessageChannel } from "../../utils/message-channel.js";
 
 /**
@@ -10,8 +11,9 @@ export function resolveMessageToolSourceMirrorContext(params: {
   trustedToolContext: unknown;
   toolContext: ChannelThreadingToolContext | undefined;
   currentChannelProvider: string | undefined;
-  agentAccountId: string | undefined;
-}): { toolContext: ChannelThreadingToolContext; requesterAccountId?: string } | undefined {
+  /** The turn's account, then the session route's; the first one set wins. */
+  accountIds: ReadonlyArray<string | undefined>;
+}): { toolContext: ChannelThreadingToolContext; requesterAccountId: string } | undefined {
   const { toolContext } = params;
   if (
     params.trustedToolContext ||
@@ -21,5 +23,9 @@ export function resolveMessageToolSourceMirrorContext(params: {
   ) {
     return undefined;
   }
-  return { toolContext, requesterAccountId: params.agentAccountId };
+  // A route without an account belongs to the default account, which is what the send resolves to.
+  return {
+    toolContext,
+    requesterAccountId: normalizeAccountId(params.accountIds.find(Boolean)),
+  };
 }
