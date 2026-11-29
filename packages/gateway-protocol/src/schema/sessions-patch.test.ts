@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { validateSessionsPatchParams, validateSessionsPatchManyParams } from "../index.js";
 
 describe("session patch schema", () => {
+  it("accepts only the one-way independence migration through compiled validators", () => {
+    const key = "agent:main:dashboard:legacy";
+    expect(validateSessionsPatchParams({ key, createdIndependently: true })).toBe(true);
+    expect(validateSessionsPatchParams({ key, createdIndependently: false })).toBe(false);
+    expect(validateSessionsPatchParams({ key, createdIndependently: null })).toBe(false);
+    expect(validateSessionsPatchManyParams({
+      targets: [{ key }], patch: { createdIndependently: true },
+    })).toBe(true);
+  });
   it("rejects the cron-only scheduled memory parent receipt", () => {
     const scheduledMemoryParent = {
       sessionKey: "agent:main:dashboard:parent",
