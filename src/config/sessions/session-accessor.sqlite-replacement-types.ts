@@ -21,6 +21,8 @@ import type { SessionEntry } from "./types.js";
 export type SqliteSessionEntryReplacement = SessionEntryReplacement & {
   previousSessionKeys?: readonly string[];
   archiveUndo?: import("./session-archive-undo.js").SessionArchiveUndoIntent;
+  /** Explicit operator migration; ordinary writes keep the creation stamp. */
+  independenceMutation?: true;
 };
 
 export type SessionEntryReplacementCommit = {

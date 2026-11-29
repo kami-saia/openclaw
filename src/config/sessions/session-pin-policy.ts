@@ -11,13 +11,15 @@ import type { SessionEntry } from "./types.js";
 // notices and sidebar threads; that lineage does not make them nested children.
 export function isPinnableSessionEntry(
   storeKey: string,
-  entry: Pick<SessionEntry, "spawnedBy" | "parentSessionKey" | "sidebarRoot"> | undefined,
+  entry:
+    | Pick<SessionEntry, "spawnedBy" | "parentSessionKey" | "sidebarRoot" | "createdIndependently">
+    | undefined,
 ): boolean {
   const parsed = parseAgentSessionKey(storeKey);
   if (normalizeLowercaseStringOrEmpty(parsed?.rest ?? storeKey).startsWith("subagent:")) {
     return false;
   }
-  if (entry?.sidebarRoot === true) {
+  if (entry?.sidebarRoot === true || entry?.createdIndependently === true) {
     return true;
   }
   if (normalizeOptionalString(entry?.spawnedBy)) {

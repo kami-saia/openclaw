@@ -78,3 +78,25 @@ describe("persistent sidebar roots", () => {
     expect(value.store[storeKey]).toBe(value.original);
   });
 });
+
+describe("legacy independence migration", () => {
+  test("marks a spawned persistent session independent once, keeping lineage", async () => {
+    const { patch } = child();
+    const migrated = expectPatchOk(await patch({ createdIndependently: true }));
+    expect(migrated).toMatchObject({ ...lineage, createdIndependently: true });
+    // Ordinary later patches leave the stamp alone.
+    expect(expectPatchOk(await patch({ sidebarRoot: false }))).toMatchObject({
+      createdIndependently: true,
+    });
+  });
+
+  test.each<[string, Partial<SessionEntry>, Partial<SessionsPatchParams>, string]>([
+    ["agent:main:subagent:hidden", {}, {}, "only a persistent session can be marked independent"],
+    [key, { sessionId: "" }, {}, "session not found"],
+    [key, {}, { expectedSessionId: undefined }, "expectedSessionId required"],
+  ])("rejects independence for %s: %j / %j (%s)", async (storeKey, entry, extra, error) => {
+    const value = child(entry, storeKey);
+    expectPatchError(await value.patch({ createdIndependently: true, ...extra }), error);
+    expect(value.store[storeKey]).toBe(value.original);
+  });
+});

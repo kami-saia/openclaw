@@ -79,11 +79,12 @@ export function isPinnableUiSessionRow(row: {
   parentSessionKey?: string | null;
   spawnedBy?: string | null;
   sidebarRoot?: boolean;
+  createdIndependently?: boolean;
 }): boolean {
   if (isSubagentSessionKey(row.key)) {
     return false;
   }
-  if (row.sidebarRoot) {
+  if (row.sidebarRoot || row.createdIndependently) {
     return true;
   }
   if (normalizeOptionalString(row.spawnedBy)) {

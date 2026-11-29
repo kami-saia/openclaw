@@ -4,6 +4,7 @@ import { isPinnableSessionEntry } from "../config/sessions/session-pin-policy.js
 import type { InternalSessionEntry as SessionEntry } from "../config/sessions/types.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { isSubagentSessionKey } from "../routing/session-key.js";
+import { isIncognitoSessionKey } from "../shared/incognito-session-key.js";
 import { resolveProtectedSessionVisibilityError } from "./server-methods/sessions-shared.js";
 import { invalidSessionRequest as invalid } from "./session-request-error.js";
 
@@ -72,6 +73,13 @@ export function applySessionPatchLifecycleFlags(params: {
     } else {
       delete next.sidebarRoot;
     }
+  }
+  if (patch.createdIndependently === true) {
+    if (isSubagentSessionKey(storeKey) || isIncognitoSessionKey(storeKey) || next.incognito) {
+      return invalid("only a persistent session can be marked independent").error;
+    }
+    // Lineage stays readable; independence only ends subagent treatment.
+    next.createdIndependently = true;
   }
   if ("archived" in patch) {
     if (patch.archived === true) {

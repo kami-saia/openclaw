@@ -20,6 +20,8 @@ export type SessionEntryWriteOptions = {
   profileInvolvement?: SessionEntry["profileInvolvement"];
   /** Only the provider review owner may replace a generation-bound pause. */
   providerReviewMutation?: boolean;
+  /** Only an explicit sessions.patch may add the one-way independence stamp. */
+  independenceMutation?: boolean;
   shellCallMutation?: boolean;
   /** Canonical row revalidated in this write transaction; null proves absence. */
   canonicalPreviousEntry?: SessionEntry | null;

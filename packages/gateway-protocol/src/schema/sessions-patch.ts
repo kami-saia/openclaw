@@ -49,6 +49,8 @@ const SessionsPatchMutationProperties = {
   pinned: Type.Optional(Type.Boolean()),
   /** Independent sidebar placement without changing origin or execution ownership. */
   sidebarRoot: Type.Optional(Type.Boolean()),
+  /** One-way migration for legacy sessions created before sessions_create stamped independence. */
+  createdIndependently: Type.Optional(Type.Literal(true)),
   snoozedUntil: Type.Optional(
     Type.Union([Type.Integer({ minimum: 1 }), Type.Null()], {
       description:

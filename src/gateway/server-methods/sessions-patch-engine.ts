@@ -567,6 +567,9 @@ export async function executeSessionPatchMutations(params: ExecuteSessionPatchMu
                         assertCurrent: assertCommitAllowed,
                       });
                       if (replacement.replacement) {
+                        if (target.fullPatch.createdIndependently === true) {
+                          replacement.replacement.independenceMutation = true;
+                        }
                         bindArchiveUndoToReplacement(
                           archiveReceipts,
                           archive,

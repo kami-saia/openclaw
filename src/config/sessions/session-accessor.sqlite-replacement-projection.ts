@@ -687,6 +687,9 @@ export async function applySessionEntryCanonicalReplacements<T>(
         if (replacement.archiveUndo) {
           normalized.archiveUndo = replacement.archiveUndo;
         }
+        if (replacement.independenceMutation) {
+          normalized.independenceMutation = true;
+        }
         return normalized;
       }),
   );

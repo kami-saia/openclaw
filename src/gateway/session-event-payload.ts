@@ -126,6 +126,7 @@ export function buildGatewaySessionSnapshot(params: {
     subagentRole: sessionRow.subagentRole,
     subagentControlScope: sessionRow.subagentControlScope,
     createdVia: sessionRow.createdVia,
+    ...(sessionRow.createdIndependently ? { createdIndependently: true as const } : {}),
     createdAt: sessionRow.createdAt,
     forkSource: sessionRow.forkSource,
     previousSessionId: sessionRow.previousSessionId,

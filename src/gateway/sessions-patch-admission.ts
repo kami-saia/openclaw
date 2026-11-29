@@ -42,7 +42,12 @@ export function validateSessionPatchAdmission(params: {
   if (harnessSessionError) {
     return invalid(harnessSessionError);
   }
-  if (typeof patch.archived === "boolean" || "snoozedUntil" in patch || "sidebarRoot" in patch) {
+  if (
+    typeof patch.archived === "boolean" ||
+    "snoozedUntil" in patch ||
+    "sidebarRoot" in patch ||
+    patch.createdIndependently !== undefined
+  ) {
     if (!params.existingEntry?.sessionId) {
       return invalid(`session not found: ${storeKey}`);
     }
@@ -52,7 +57,8 @@ export function validateSessionPatchAdmission(params: {
       params.deferredSelfSnooze?.sessionKey === storeKey &&
       typeof patch.snoozedUntil === "number" &&
       patch.archived === undefined &&
-      patch.sidebarRoot === undefined;
+      patch.sidebarRoot === undefined &&
+      patch.createdIndependently === undefined;
     if (patch.expectedSessionId === undefined && !selectedChat) {
       return invalid(`expectedSessionId required for session lifecycle patch: ${storeKey}`);
     }

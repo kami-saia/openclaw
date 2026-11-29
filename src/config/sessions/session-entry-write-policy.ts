@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { getChildLogger } from "../../logging/logger.js";
+import { isSubagentSessionKey } from "../../routing/session-key.js";
 import { isIncognitoSessionKey } from "../../shared/incognito-session-key.js";
 import { preserveSessionDelegatedOperatorSource } from "./session-entry-lineage.js";
 import { preserveCreationStamp } from "./session-entry-provenance.js";
@@ -15,6 +16,7 @@ export function applySessionEntryWritePolicy(
   options: {
     allowStoredAliases?: boolean;
     providerReviewMutation?: boolean;
+    independenceMutation?: boolean;
     shellCallMutation?: boolean;
     profileInvolvement?: SessionEntry["profileInvolvement"];
     previousEntry?: SessionEntry | null;
@@ -121,6 +123,15 @@ export function applySessionEntryWritePolicy(
   // ordinary writes cannot restamp a logical node's creator.
   if (!options.allowStoredAliases || canonicalPreviousEntry?.sandbox === "required") {
     normalizedEntry = preserveCreationStamp(normalizedEntry, canonicalPreviousEntry);
+  }
+  if (
+    options.independenceMutation &&
+    initialEntry.createdIndependently === true &&
+    !isSubagentSessionKey(sessionKey) &&
+    !isIncognitoSessionKey(sessionKey)
+  ) {
+    // Legacy migration only adds the stamp; nothing clears it once set.
+    normalizedEntry = { ...normalizedEntry, createdIndependently: true };
   }
   if (isIncognitoSessionKey(sessionKey) && normalizedEntry.createdAt === undefined) {
     // Pin timestamp-less creation once at the writer, never independently in

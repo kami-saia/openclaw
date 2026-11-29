@@ -429,6 +429,7 @@ export function materializeSessionRow(
     ...definedSessionRowField("archiveReason", entry?.archiveReason),
     pinned: pinnedAt !== undefined,
     sidebarRoot: entry?.sidebarRoot === true,
+    ...definedSessionRowField("createdIndependently", entry?.createdIndependently),
     ...definedSessionRowField("pinnedAt", pinnedAt),
     ...definedSessionRowField("snoozedUntil", pinnable ? entry?.snoozedUntil : undefined),
     ...definedSessionRowField("snoozedAt", pinnable ? entry?.snoozedAt : undefined),
