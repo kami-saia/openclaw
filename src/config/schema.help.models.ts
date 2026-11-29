@@ -176,6 +176,8 @@ export const MODEL_FIELD_HELP: Record<string, string> = {
     'Controls workspace bootstrap-file injection in the embedded runtime: "always" uses normal injection (default), "continuation-skip" skips eligible continuation turns after a recorded full-bootstrap turn, and "never" disables injection. Does not control CLI-backed prompt preparation.',
   "agents.defaults.bootstrapMaxChars":
     "Max characters of each workspace bootstrap file injected into the system prompt before truncation (default: 20000).",
+  "agents.defaults.privateMemorySessions":
+    "Exact session keys of channel or group chats that only trusted operators can read. These sessions still receive the root MEMORY.md, which is otherwise withheld from channel and group chats. Subagent and cron sessions stay excluded.",
   "agents.defaults.bootstrapTotalMaxChars":
     "Max total characters across all injected workspace bootstrap files (default: 60000).",
   "agents.defaults.experimental":
@@ -232,9 +234,11 @@ export const MODEL_FIELD_HELP: Record<string, string> = {
   "memory.search.extraPaths.*.evergreen":
     "Keeps matching extra-path reference files out of filesystem-mtime temporal decay. This changes recency ranking only; it does not make the content trusted, promote it, or change source provenance.",
   "memory.search.multimodal":
-    'Optional multimodal memory settings for indexing image and audio files from configured extra paths. Keep this off unless your embedding model explicitly supports cross-modal embeddings, and set `memory.search.fallback` to "none" while it is enabled. Matching files are uploaded to the configured remote embedding provider during indexing.',
+    'Optional multimodal memory settings for indexing image and audio files from configured extra paths. The embedding model must support every selected modality unless partial indexing is enabled. Set `memory.search.fallback` to "none" while it is enabled. Matching files are uploaded to the configured remote embedding provider during indexing.',
   "memory.search.multimodal.enabled":
-    "Enables image/audio memory indexing from extraPaths. This currently requires Gemini embedding-2, keeps the default memory roots Markdown-only, disables memory-search fallback providers, and uploads matching binary content to the configured remote embedding provider.",
+    "Enables image/audio memory indexing from extraPaths. Needs an embedding model that embeds media, such as Gemini embedding-2; keeps the default memory roots Markdown-only, disables memory-search fallback providers, and uploads matching binary content to the configured remote embedding provider.",
+  "memory.search.multimodal.allowPartial":
+    "Allows indexing to skip media that the embedding model does not support (default: false). Memory status lists skipped modalities; rebuilding removes unsupported media from the index, not from disk.",
   "memory.search.multimodal.modalities":
     'Selects which multimodal file types are indexed from extraPaths: "image", "audio", or "all". Keep this narrow to avoid indexing large binary corpora unintentionally.',
   "memory.search.multimodal.maxFileBytes":

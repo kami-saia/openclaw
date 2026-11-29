@@ -29,6 +29,7 @@ import {
   runWithGatewayToolContinuationContext,
 } from "./in-process-gateway.js";
 import { recordSessionToolActionFact } from "./sessions-access.js";
+import { isForkFireAndForget } from "./sessions-send-fork-fire-and-forget.js";
 import { resolveSessionsSendReply, sendReplyResult } from "./sessions-send-helpers.js";
 import { runSessionsSendA2AFlow } from "./sessions-send-tool.a2a.js";
 import type { SessionsSendStart } from "./sessions-send-tool.delivery.js";
@@ -292,7 +293,10 @@ export function prepareSessionsSendReplyContext(params: {
           lifecycleRevision: params.targetSession.lifecycleRevision,
         }
       : undefined,
-    replyMode: taskOwned ? undefined : params.targetIsSubagent ? "one-way" : "peer",
+    // FORK(fire-and-forget): one-way contract; the target replies on its own
+    // channel. replyMode === undefined disables the announce-back flow.
+    replyMode:
+      taskOwned || isForkFireAndForget() ? undefined : params.targetIsSubagent ? "one-way" : "peer",
   };
 }
 

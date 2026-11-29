@@ -1,5 +1,5 @@
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearRuntimeConfigSnapshot, setRuntimeConfigSnapshot } from "../../config/config.js";
 import { replaceSessionEntry } from "../../config/sessions/session-accessor.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
@@ -27,13 +27,20 @@ import * as continuation from "./in-process-gateway.js";
 import type { AgentToolGatewayRequestCaller } from "./in-process-gateway.js";
 import { readSessionCommunicationEndpoint } from "./sessions-send-communication-endpoint.js";
 import { prepareSessionsSendCommunication } from "./sessions-send-communication.js";
+import { forkFireAndForgetTesting } from "./sessions-send-fork-fire-and-forget.js";
 import {
   prepareSessionsSendReplyContext,
   startSessionsSendReplyFlow,
 } from "./sessions-send-reply-flow.js";
 import { createSessionsSendSessionReaders } from "./sessions-send-session-source.js";
 
+// FORK(fire-and-forget): these cases cover upstream's peer/one-way reply contract.
+beforeEach(() => {
+  forkFireAndForgetTesting.setForTest(false);
+});
+
 afterEach(() => {
+  forkFireAndForgetTesting.reset();
   vi.restoreAllMocks();
   clearRuntimeConfigSnapshot();
 });

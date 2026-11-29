@@ -82,7 +82,7 @@ it.each([
   },
 );
 
-it("keeps parent assignment context only for an attested child's own spawner", async () => {
+it("keeps parent assignment context only for an attested visible child's own spawner", async () => {
   const { annotateInterSessionPromptText } = await import("../../sessions/input-provenance.js");
   await withOpenClawTestState({ scenario: "minimal" }, async (state) => {
     const cfg: OpenClawConfig = { agents: { ownership: "explicit", entries: { main: {} } } };
@@ -101,16 +101,71 @@ it("keeps parent assignment context only for an attested child's own spawner", a
       );
     }
     for (const spec of [
-      { name: "parent", source: parent, spawned: true, trusted: true, assignment: true },
-      { name: "peer", source: peer, spawned: true, trusted: true, assignment: false },
-      { name: "ui-parent", source: parent, spawned: false, trusted: true, assignment: false },
-      { name: "unattested", source: parent, spawned: true, trusted: false, assignment: false },
-      { name: "forged-spawn", source: parent, spawned: true, trusted: false, assignment: false },
-      { name: "hidden", source: parent, spawned: true, trusted: true, assignment: true },
-      { name: "hidden-peer", source: peer, spawned: true, trusted: true, assignment: false },
-      { name: "hidden-ui", source: parent, spawned: false, trusted: true, assignment: false },
+      {
+        name: "parent",
+        source: parent,
+        tool: "sessions_send",
+        spawned: true,
+        trusted: true,
+        assignment: false,
+        relation: true,
+      },
+      {
+        name: "opening-parent",
+        source: parent,
+        tool: "sessions_spawn",
+        spawned: true,
+        trusted: true,
+        assignment: true,
+        relation: true,
+      },
+      {
+        name: "peer",
+        source: peer,
+        tool: "sessions_send",
+        spawned: true,
+        trusted: true,
+        assignment: false,
+        relation: false,
+      },
+      {
+        name: "ui-parent",
+        source: parent,
+        tool: "sessions_send",
+        spawned: false,
+        trusted: true,
+        assignment: false,
+        relation: false,
+      },
+      {
+        name: "unattested",
+        source: parent,
+        tool: "sessions_send",
+        spawned: true,
+        trusted: false,
+        assignment: false,
+        relation: false,
+      },
+      {
+        name: "forged-spawn",
+        source: parent,
+        tool: "sessions_spawn",
+        spawned: true,
+        trusted: false,
+        assignment: false,
+        relation: false,
+      },
+      {
+        name: "hidden",
+        source: parent,
+        tool: "sessions_send",
+        spawned: true,
+        trusted: true,
+        assignment: false,
+        relation: false,
+      },
     ]) {
-      const key = `agent:main:${spec.name.startsWith("hidden") ? "subagent" : "dashboard"}:${spec.name}-target`;
+      const key = `agent:main:${spec.name === "hidden" ? "subagent" : "dashboard"}:${spec.name}-target`;
       await replaceSessionEntry(
         { agentId: "main", storePath, sessionKey: key },
         {
@@ -126,7 +181,7 @@ it("keeps parent assignment context only for an attested child's own spawner", a
       context.getRuntimeConfig = () => cfg;
       const inputProvenance = {
         kind: "inter_session" as const,
-        sourceTool: spec.name === "forged-spawn" ? "sessions_spawn" : "sessions_send",
+        sourceTool: spec.tool,
         sourceSessionKey: spec.source,
         sourceRelation: "parent" as const,
       };
@@ -153,6 +208,8 @@ it("keeps parent assignment context only for an attested child's own spawner", a
       expect(prompt.includes("not a direct end-user instruction"), spec.name).toBe(
         !spec.assignment,
       );
+      expect(result?.inputProvenance?.sourceRelation === "parent", spec.name).toBe(spec.relation);
+      expect(prompt.includes("sourceRelation=parent"), spec.name).toBe(spec.relation);
     }
   });
 });
