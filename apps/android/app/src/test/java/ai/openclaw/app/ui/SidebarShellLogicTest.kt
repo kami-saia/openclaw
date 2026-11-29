@@ -381,7 +381,7 @@ class SidebarShellLogicTest {
     val parent = session("agent:main:dashboard:parent", 10)
     val pinnedChild = session("agent:main:subagent:pinned", 90, pinned = true).copy(parentSessionKey = parent.key)
     val filedChild = session("agent:main:subagent:filed", 80, category = "Work").copy(parentSessionKey = parent.key)
-    val rootChild = session("agent:main:dashboard:root", 70).copy(parentSessionKey = parent.key, sidebarRoot = true)
+    val rootChild = session("agent:main:dashboard:root", 70).copy(parentSessionKey = parent.key, createdIndependently = true)
     val newChat =
       session("agent:main:dashboard:new", 60).copy(parentSessionKey = parent.key, createdVia = "operator", spawnDepth = 0)
     val orphan = session("agent:main:subagent:orphan", 50).copy(parentSessionKey = "agent:main:dashboard:unloaded")

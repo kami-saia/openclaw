@@ -43,13 +43,16 @@ export type SessionActionRow = Pick<
   hasActiveSubagentRun?: boolean;
   isChild?: boolean;
   pinnable?: boolean;
-  sidebarRoot?: boolean;
+  createdIndependently?: boolean;
   hasArchiveDescendants?: boolean;
   /** An enabled automation is bound to this conversation; archive and delete pause it. */
   hasAutomation?: boolean;
   archiveGuard?: Pick<
     SessionsPatchManyParams["targets"][number],
-    "expectedSidebarRoot" | "expectedCategory" | "expectedArchived" | "expectedSidebarAncestors"
+    | "expectedCreatedIndependently"
+    | "expectedCategory"
+    | "expectedArchived"
+    | "expectedSidebarAncestors"
   >;
 };
 

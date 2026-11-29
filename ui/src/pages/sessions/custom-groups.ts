@@ -64,7 +64,7 @@ export function createSessionGroups(host: {
     return {
       category,
       ...(!isSubagentSessionKey(session.key) && !isPinnableUiSessionRow(session)
-        ? { sidebarRoot: true }
+        ? { createdIndependently: true as const }
         : {}),
     };
   }
@@ -76,7 +76,7 @@ export function createSessionGroups(host: {
       return undefined;
     }
     const patch = assignmentPatch(session, category);
-    if ((session.category?.trim() || null) === category && !patch.sidebarRoot) {
+    if ((session.category?.trim() || null) === category && !patch.createdIndependently) {
       return undefined;
     }
     const scope = host.captureScope();

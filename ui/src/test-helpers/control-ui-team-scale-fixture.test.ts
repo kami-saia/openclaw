@@ -239,7 +239,7 @@ describe("Team-scale Gateway fixture", () => {
       session("tie-a", 700, { lastInteractionAt: 300, lastActivityAt: 500 }),
       session("tie-B", 700, { lastInteractionAt: 300, lastActivityAt: 500 }),
       pinned("subagent:nested", 800, 1_000, { spawnedBy: "agent:main:main" }),
-      pinned("promoted", 600, 30, { spawnedBy: "agent:main:main", sidebarRoot: true }),
+      pinned("promoted", 600, 30, { spawnedBy: "agent:main:main", createdIndependently: true }),
       session("false-pin", 650, {
         pinned: false,
         pinnedAt: 10_000,

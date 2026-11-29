@@ -14,6 +14,5 @@ export function preserveResetSessionPresentation(entry: SessionEntry | undefined
     displayName: entry?.displayName,
     topicName: entry?.topicName,
     pinnedAt: entry?.pinnedAt,
-    sidebarRoot: entry?.sidebarRoot,
   };
 }

@@ -110,7 +110,7 @@ describe("patchSessionRows", () => {
         makeRow(0, { pinnable: true, isChild: false }),
         makeRow(1, { pinnable: false, isChild: false }),
         makeRow(2, { key: "agent:main:subagent:hidden", pinnable: false, isChild: false }),
-        makeRow(3, { pinnable: true, sidebarRoot: true, isChild: false }),
+        makeRow(3, { pinnable: true, createdIndependently: true, isChild: false }),
       ];
       if (action === "create") {
         h.host.knownSessionGroups = () => ["Projects"];
@@ -122,7 +122,10 @@ describe("patchSessionRows", () => {
       }
       expect(h.request.mock.calls.map(([, params]) => params)).toEqual([
         { targets: [sessionTarget(rows[0]!)], patch: { category: "Projects" } },
-        { targets: [sessionTarget(rows[1]!)], patch: { category: "Projects", sidebarRoot: true } },
+        {
+          targets: [sessionTarget(rows[1]!)],
+          patch: { category: "Projects", createdIndependently: true },
+        },
         { targets: rows.slice(2).map(sessionTarget), patch: { category: "Projects" } },
       ]);
       expect(h.publishSessionMutationError).not.toHaveBeenCalled();
@@ -255,7 +258,7 @@ describe("patchSessionRows", () => {
 
   it("keeps ordered partial outcomes and prunes only successful archived rows", async () => {
     const archiveGuard = {
-      expectedSidebarRoot: false,
+      expectedCreatedIndependently: false,
       expectedCategory: null,
       expectedArchived: false,
     };

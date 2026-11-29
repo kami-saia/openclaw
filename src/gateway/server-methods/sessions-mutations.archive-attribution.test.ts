@@ -13,6 +13,7 @@ import {
   replaceSessionEntry,
   upsertSessionEntryCore,
 } from "../../config/sessions/session-accessor.js";
+import { replaceIndependentSessionEntrySyncForTest } from "../../config/sessions/session-accessor.sqlite-independence.test-support.js";
 import { appendTranscriptMessage } from "../../config/sessions/session-accessor.sqlite-transcript-write.js";
 import { readSessionColdTranscript } from "../../config/sessions/session-cold-storage-state.js";
 import {
@@ -43,6 +44,14 @@ const scopeFor = (sessionKey: string) => ({ agentId: "main", sessionKey });
 const readSession = (key: string) => loadSessionEntry(scopeFor(key));
 const seedSession = (key: string, entry: Partial<SessionEntry> = {}) =>
   upsertSessionEntryCore(scopeFor(key), { sessionId: key, updatedAt: 1, ...entry });
+// Independence is one-way and only sessions.patch's migration may mint it.
+const applyChange = async (key: string, change: Partial<SessionEntry>) => {
+  if (change.createdIndependently === true) {
+    replaceIndependentSessionEntrySyncForTest(scopeFor(key), readSession(key)!);
+    return readSession(key) ?? null;
+  }
+  return await upsertSessionEntryCore(scopeFor(key), change);
+};
 const replyOperation = (key: string, sessionId = key) =>
   createReplyOperation({
     ...scopeFor(key),
@@ -58,7 +67,7 @@ const replyOperation = (key: string, sessionId = key) =>
 const organizationTarget = (key: string, expectedSessionId = key) => ({
   key,
   expectedSessionId,
-  expectedSidebarRoot: false,
+  expectedCreatedIndependently: false,
   expectedCategory: null,
   expectedArchived: false,
 });
@@ -170,7 +179,7 @@ it("drains an archive behind an unrelated writer, then commits after that writer
 });
 
 it.each([
-  { change: { sidebarRoot: true }, name: "promotion" },
+  { change: { createdIndependently: true }, name: "promotion" },
   { change: { category: "Independent" }, name: "category" },
   { change: { archivedAt: 42 }, name: "archive" },
 ])("rejects a $name race before drain and in the drain's live guard", async ({ change }) => {
@@ -186,18 +195,11 @@ it.each([
   const drainOwner = lifecycleDrain.prepareSessionLifecycleDrain;
   const drain = vi.spyOn(lifecycleDrain, "prepareSessionLifecycleDrain");
   try {
-    await seedSession(key, { ...entry, ...change });
-    const before = readSession(key);
-    expectChanged(await invokePatchSession(patch));
-    expect(drain).not.toHaveBeenCalled();
-    expect(operation.abortSignal.aborted).toBe(false);
-    expect(readSession(key)).toEqual(before);
-
+    await seedSession(key, entry);
     // Advance metadata after archive preview but before ingress closure and cancellation.
-    await replaceSessionEntry(scopeFor(key), entry);
     let racedEntry: Awaited<ReturnType<typeof upsertSessionEntryCore>> = null;
     drain.mockImplementationOnce(async (params) => {
-      racedEntry = await seedSession(key, { ...entry, ...change });
+      racedEntry = await applyChange(key, change);
       return drainOwner(params);
     });
     const raced = await invokePatchSession(patch);
@@ -209,17 +211,26 @@ it.each([
     expect(readSession(key)?.archivedAt).toBe(
       "archivedAt" in change ? change.archivedAt : undefined,
     );
+
+    // The changed row is now rejected before any drain starts.
+    drain.mockClear();
+    const before = readSession(key);
+    expectChanged(await invokePatchSession(patch));
+    expect(drain).not.toHaveBeenCalled();
+    expect(operation.abortSignal.aborted).toBe(false);
+    expect(readSession(key)).toEqual(before);
   } finally {
     drain.mockRestore();
     operation.complete();
   }
 });
 
-it.each([{ sidebarRoot: true }, { category: "Independent" }, { archivedAt: 42 }])(
+it.each([{ createdIndependently: true }, { category: "Independent" }, { archivedAt: 42 }])(
   "checks organization CAS in the admitted writer for ordinary patches: %j",
   async (change) => {
     const key = "agent:main:dashboard:writer-cas";
-    await seedSession(key, { label: "Original", ...change });
+    await seedSession(key, { label: "Original" });
+    await applyChange(key, change);
     const before = readSession(key);
     const responses = await invokePatchSession({
       ...organizationTarget(key),
@@ -246,7 +257,7 @@ it("preserves a grandchild through hidden runs when its persistent ancestor beco
   const ancestors = [child, root].map((key) => ({
     key,
     expectedSessionId: key,
-    expectedSidebarRoot: false,
+    expectedCreatedIndependently: false,
     expectedCategory: null,
   }));
   const patch = {
@@ -260,12 +271,6 @@ it("preserves a grandchild through hidden runs when its persistent ancestor beco
   const drainOwner = lifecycleDrain.prepareSessionLifecycleDrain;
   const drain = vi.spyOn(lifecycleDrain, "prepareSessionLifecycleDrain");
   try {
-    await upsertSessionEntryCore(scopeFor(child), { sidebarRoot: true });
-    expect((await invokePatchSession(patch))[0]?.[0]).toBe(false);
-    expect(drain).not.toHaveBeenCalled();
-    expectUnarchived(grandchild, operation);
-
-    await upsertSessionEntryCore(scopeFor(child), { sidebarRoot: undefined });
     drain.mockImplementationOnce(async (params) => {
       await upsertSessionEntryCore(scopeFor(child), { category: "Independent" });
       return drainOwner(params);
@@ -283,8 +288,22 @@ it("preserves a grandchild through hidden runs when its persistent ancestor beco
       expectUnarchived(grandchild, operation);
       await upsertSessionEntryCore(scopeFor(ancestor), { archivedAt: undefined });
     }
+
+    // Promotion is one-way: the stale placement is rejected before any drain.
+    drain.mockClear();
+    await applyChange(child, { createdIndependently: true });
+    expectChanged(await invokePatchSession(patch));
+    expect(drain).not.toHaveBeenCalled();
+    expectUnarchived(grandchild, operation);
+
     operation.complete();
-    expect((await invokePatchSession(patch))[0]?.[0]).toBe(true);
+    const current = {
+      ...patch,
+      expectedSidebarAncestors: ancestors.map((ancestor) =>
+        ancestor.key === child ? { ...ancestor, expectedCreatedIndependently: true } : ancestor,
+      ),
+    };
+    expect((await invokePatchSession(current))[0]?.[0]).toBe(true);
     expect(readSession(grandchild)?.archivedAt).toEqual(expect.any(Number));
   } finally {
     drain.mockRestore();
@@ -373,12 +392,12 @@ it("archives only the selected conversation, preserving nested and promoted chil
   const parent = "agent:main:dashboard:archive-parent";
   await seedSession(parent, { sessionId: "parent" });
   const children = [];
-  for (const sidebarRoot of [false, true]) {
-    const key = parent + (sidebarRoot ? "-promoted" : "-nested");
+  for (const createdIndependently of [false, true]) {
+    const key = parent + (createdIndependently ? "-promoted" : "-nested");
     const committed = await seedSession(key, {
       parentSessionKey: parent,
       spawnedBy: parent,
-      sidebarRoot,
+      createdIndependently,
     });
     expect(committed).not.toBeNull();
     children.push({ key, entry: committed, operation: replyOperation(key) });

@@ -26,7 +26,7 @@ describe("session list snooze projection", () => {
       {
         parentSessionKey: "agent:main:dashboard:parent",
         spawnedBy: "agent:main:dashboard:parent",
-        sidebarRoot: true,
+        createdIndependently: true,
       },
     ],
   ] as const)(

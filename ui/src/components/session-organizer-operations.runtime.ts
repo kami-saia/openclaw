@@ -231,7 +231,7 @@ async function acknowledgeUnreadHiddenRuns(
 function needsGroupPromotion(session: SessionActionRow): boolean {
   return (
     !isSubagentSessionKey(session.key) &&
-    !session.sidebarRoot &&
+    !session.createdIndependently &&
     (session.isChild === true || session.pinnable === false)
   );
 }
@@ -253,7 +253,7 @@ async function moveSessionRowsToCategory(
     const result = await patchSessionRows(
       deps,
       rows.slice(start, end),
-      { category, ...(promote ? { sidebarRoot: true } : {}) },
+      { category, ...(promote ? { createdIndependently: true as const } : {}) },
       scope,
     );
     if (!result) {
@@ -420,7 +420,10 @@ export async function createSessionGroup(
       return patchSession(
         deps,
         sessions[0]!,
-        { category: name, ...(needsGroupPromotion(sessions[0]!) ? { sidebarRoot: true } : {}) },
+        {
+          category: name,
+          ...(needsGroupPromotion(sessions[0]!) ? { createdIndependently: true as const } : {}),
+        },
         scope,
       );
     }
@@ -467,7 +470,10 @@ export async function assignSessionCategory(
   return patchSession(
     deps,
     currentSession,
-    { category, ...(needsGroupPromotion(currentSession) ? { sidebarRoot: true } : {}) },
+    {
+      category,
+      ...(needsGroupPromotion(currentSession) ? { createdIndependently: true as const } : {}),
+    },
     scope,
   );
 }

@@ -64,7 +64,7 @@ function gatewayRow(index: number, overrides: Partial<GatewaySessionRow> = {}): 
 function guardedTarget(index: number) {
   return {
     ...sessionTarget(sessionRow(index)),
-    expectedSidebarRoot: false,
+    expectedCreatedIndependently: false,
     expectedCategory: null,
   };
 }
@@ -98,7 +98,7 @@ describe("session organizer nested archive choice", () => {
         root.key,
         [
           worker,
-          gatewayRow(4, { sidebarRoot: true }),
+          gatewayRow(4, { createdIndependently: true }),
           gatewayRow(5, { category: "Work" }),
           gatewayRow(6, { archived: true }),
         ],

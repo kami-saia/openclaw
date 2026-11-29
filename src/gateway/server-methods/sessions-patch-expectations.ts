@@ -70,8 +70,8 @@ export function resolveSessionPatchTargetError(
   const { fullPatch: patch, initialEntry } = target;
   const changed =
     (patch.expectedSessionId !== undefined && entry?.sessionId !== patch.expectedSessionId) ||
-    (patch.expectedSidebarRoot !== undefined &&
-      (entry?.sidebarRoot === true) !== patch.expectedSidebarRoot) ||
+    (patch.expectedCreatedIndependently !== undefined &&
+      (entry?.createdIndependently === true) !== patch.expectedCreatedIndependently) ||
     (patch.expectedCategory !== undefined &&
       (entry?.category ?? null) !== patch.expectedCategory) ||
     (patch.expectedArchivedAt !== undefined && entry?.archivedAt !== patch.expectedArchivedAt) ||

@@ -15,7 +15,7 @@ const child = sessionRow("agent:main:dashboard:verify-links", "Verify links", no
 const outside = sessionRow("agent:main:dashboard:release", "Write release notes", now - 4, {
   category: outsideGroup,
   parentSessionKey: parentKey,
-  sidebarRoot: true,
+  createdIndependently: true,
 });
 const roots = [
   sessionRow(parentKey, "Website sitemap", now - 1, {

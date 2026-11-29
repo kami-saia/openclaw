@@ -208,7 +208,7 @@ it("promotes a child without rewriting origin or moving its own descendants", ()
   const child = makeRow(conversationKey, {
     parentSessionKey: parent.key,
     spawnedBy: parent.key,
-    sidebarRoot: true,
+    createdIndependently: true,
     childSessions: ["grandchild"],
   });
   const grandchild = makeRow("grandchild", { parentSessionKey: child.key });

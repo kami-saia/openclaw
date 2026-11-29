@@ -102,7 +102,7 @@ const ownedChildMetadata = {
   space: "hq",
   spawnedBy: "agent:main:main",
   completionOwnerSessionKey: "agent:main:discord:direct:alice",
-  sidebarRoot: true,
+  createdIndependently: true,
   inheritedToolPolicyVersion: 1,
   inheritedToolAllow: ["read", "message"],
   inheritedToolDeny: ["exec"],

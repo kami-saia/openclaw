@@ -130,7 +130,7 @@ export type SidebarRecentSession = Readonly<{
   kind?: string;
   pinned: boolean;
   pinnable: boolean;
-  sidebarRoot?: boolean;
+  createdIndependently?: boolean;
   snoozedUntil?: number;
   archived?: boolean;
   visibility?: SessionVisibility;
@@ -346,7 +346,7 @@ export type SidebarSessionPatch = Pick<
   SessionsPatchMutation,
   | "archived"
   | "pinned"
-  | "sidebarRoot"
+  | "createdIndependently"
   | "snoozedUntil"
   | "unread"
   | "label"

@@ -203,7 +203,7 @@ it("carries a real invitee's native child and grandchild ceiling through yielded
             },
           });
           expect(entry?.subagentRole).toBe("orchestrator");
-          expect(entry?.sidebarRoot).not.toBe(true);
+          expect(entry?.createdIndependently).not.toBe(true);
         }
         const delivered = createDeferred();
         const observe = () => {

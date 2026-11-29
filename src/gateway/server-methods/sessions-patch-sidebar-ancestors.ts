@@ -54,7 +54,7 @@ export async function prepareSessionPatchSidebarAncestors(params: {
           (ancestor && entry.archivedAt !== undefined) ||
           (expected &&
             (entry.sessionId !== expected.expectedSessionId ||
-              (entry.sidebarRoot === true) !== expected.expectedSidebarRoot ||
+              (entry.createdIndependently === true) !== expected.expectedCreatedIndependently ||
               (entry.category ?? null) !== expected.expectedCategory))
         ) {
           throw changed();

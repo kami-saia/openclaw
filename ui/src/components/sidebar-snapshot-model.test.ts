@@ -49,9 +49,9 @@ it("preserves a pinned session's snooze deadline through the saved sidebar snaps
 it("retains pin action geometry without restoring mutation authority", () => {
   const rows = [
     { key: "agent:main:dashboard:root", parentSessionKey: "agent:main:main" },
-    { key: "agent:main:subagent:run", sidebarRoot: true },
+    { key: "agent:main:subagent:run", createdIndependently: true },
     { key: "agent:main:promoted", spawnedBy: "agent:main:parent" },
-    { key: "agent:main:promoted-root", spawnedBy: "agent:main:parent", sidebarRoot: true },
+    { key: "agent:main:promoted-root", spawnedBy: "agent:main:parent", createdIndependently: true },
   ].map((row) => projectSidebarSession(row));
   const saved = parse({ pinnedSessions: structuredClone(snapshotSessions(rows)) });
   expect(saved).not.toBeNull();

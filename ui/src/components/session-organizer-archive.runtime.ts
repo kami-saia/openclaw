@@ -70,7 +70,7 @@ export async function promoteSession(
   session: SessionActionRow,
   scope: SidebarSessionMutationScope,
 ) {
-  const result = await patchSession(host, session, { sidebarRoot: true }, scope, {
+  const result = await patchSession(host, session, { createdIndependently: true }, scope, {
     sessionScope: true,
   });
   if (result === "completed" && host.sessionData.isSessionMutationScopeCurrent(scope)) {
@@ -100,7 +100,7 @@ async function collectArchiveTree(
     const persistent = !isSubagentSessionKey(row.key);
     if (
       row.archived ||
-      (persistent && ancestors.length > 0 && (row.sidebarRoot || row.category?.trim()))
+      (persistent && ancestors.length > 0 && (row.createdIndependently || row.category?.trim()))
     ) {
       continue;
     }
@@ -156,7 +156,7 @@ function archiveTreeTargets(
     active: hasActiveArchiveWork(row),
     hasAutomation: row.hasAutomation,
     archiveGuard: {
-      expectedSidebarRoot: row.sidebarRoot === true,
+      expectedCreatedIndependently: row.createdIndependently === true,
       expectedCategory: row.category ?? null,
       expectedArchived: false,
       ...(ancestors.length > 0
@@ -165,7 +165,7 @@ function archiveTreeTargets(
               key: ancestor.key,
               agentId: resolveUiSessionRowAgentId(ancestor, scope.selectedAgentId),
               expectedSessionId: ancestor.sessionId!,
-              expectedSidebarRoot: ancestor.sidebarRoot === true,
+              expectedCreatedIndependently: ancestor.createdIndependently === true,
               expectedCategory: ancestor.category ?? null,
             })),
           }

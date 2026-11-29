@@ -13,6 +13,7 @@ import {
   replaceSessionEntrySync,
   updateSessionProfileInvolvementAsync,
 } from "../config/sessions/session-accessor.js";
+import { replaceIndependentSessionEntrySyncForTest } from "../config/sessions/session-accessor.sqlite-independence.test-support.js";
 import type { InternalSessionEntry as SessionEntry } from "../config/sessions/types.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { resetPluginRuntimeStateForTest, setActivePluginRegistry } from "../plugins/runtime.js";
@@ -315,19 +316,25 @@ it("maintains list order across metadata changes and archived-row rematerializat
       expect((await list())[0]?.key).toBe(first);
       expect((await list("activity"))[0]?.key).toBe(second);
       expect((await list("lastInteractionAt"))[0]?.key).toBe(first);
-      // A retained pin becomes effective only when the child is a sidebar root.
-      for (const sidebarRoot of [false, true, false]) {
-        writeMain(first, {
+      // A retained pin becomes effective only when the child is independent.
+      // Independence is one-way, so the nested state is observed before promotion.
+      for (const createdIndependently of [false, true]) {
+        const nested = {
+          sessionId: first,
           updatedAt: 2,
           lastInteractionAt: 1,
           pinnedAt: 10,
           parentSessionKey: second,
-          sidebarRoot,
-        });
-        expect((await list())[0]?.key).toBe(sidebarRoot ? first : second);
+        };
+        if (createdIndependently) {
+          replaceIndependentSessionEntrySyncForTest({ agentId: "main", sessionKey: first }, nested);
+        } else {
+          writeMain(first, nested);
+        }
+        expect((await list())[0]?.key).toBe(createdIndependently ? first : second);
         expect(
           (await listRows(projection, { pinned: true })).sessions.map((row) => row.key),
-        ).toEqual(sidebarRoot ? [first] : []);
+        ).toEqual(createdIndependently ? [first] : []);
       }
       writeMain(first, { updatedAt: 2, lastInteractionAt: 1, label: "Unpinned" });
       expect((await list())[0]?.key).toBe(second);

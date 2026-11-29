@@ -56,12 +56,12 @@ suite.define(() => {
       await page.mouse.up();
       const patch = await waitForPatch(
         gateway,
-        (params) => params.key === childKey && params.sidebarRoot === true,
+        (params) => params.key === childKey && params.createdIndependently === true,
       );
       expect(requireRecord(patch.params)).toMatchObject({
         key: childKey,
         expectedSessionId: child.sessionId,
-        sidebarRoot: true,
+        createdIndependently: true,
       });
     } finally {
       await page.mouse.up();

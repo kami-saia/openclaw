@@ -229,7 +229,7 @@ export function createSessionsPageMenu(host: {
           case "move-to-top-level":
             return mutations.patchSession(
               row.key,
-              { sidebarRoot: true },
+              { createdIndependently: true },
               undefined,
               row.sessionId,
               {

@@ -63,17 +63,6 @@ export function applySessionPatchLifecycleFlags(params: {
   archivedBy?: SessionEntry["archivedBy"];
 }): ErrorShape | undefined {
   const { patch, next, existingEntry, storeKey, now, archivedBy } = params;
-  if ("sidebarRoot" in patch) {
-    if (patch.sidebarRoot === true) {
-      if (isSubagentSessionKey(storeKey)) {
-        return invalid("cannot promote a hidden subagent run; use a persistent session instead")
-          .error;
-      }
-      next.sidebarRoot = true;
-    } else {
-      delete next.sidebarRoot;
-    }
-  }
   if (patch.createdIndependently === true) {
     if (isSubagentSessionKey(storeKey) || isIncognitoSessionKey(storeKey) || next.incognito) {
       return invalid("only a persistent session can be marked independent").error;

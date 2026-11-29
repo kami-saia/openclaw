@@ -85,7 +85,7 @@ export async function runHeaderSessionOperation(
       unread: actionRow.unread === true,
       archived: actionRow.archived === true,
       category: actionRow.category,
-      sidebarRoot: actionRow.sidebarRoot,
+      createdIndependently: actionRow.createdIndependently,
       isChild:
         !isSubagentSessionKey(actionRow.key) &&
         Boolean(resolveSidebarSessionParentKey(actionRow, new Set())),

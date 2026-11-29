@@ -545,7 +545,7 @@ it.for([0x12e7, 0x4b91])("matches fresh selection after seeded write sequences (
         { archivedAt: value ? 0 : undefined },
         {
           pinnedAt: value ? now + step : undefined,
-          sidebarRoot: value,
+          createdIndependently: value,
           parentSessionKey: keys[4],
         },
         { label: value ? "alpha" : "beta" },

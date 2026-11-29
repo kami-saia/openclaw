@@ -1441,8 +1441,8 @@ var External = [
     /(^key$|^agentId$|^subscriptionId$)/u,
     /(^agentId$|^sessionKeys$)/u,
     /(^key$|^runId$|^agentId$|^clearQueued$|^userInitiated$)/u,
-    /(^key$|^agentId$|^archiveUndoToken$|^expectedArchivedAt$|^expectedSessionId$|^expectedLifecycleRevision$|^expectedPermissionMode$|^expectedSandboxMode$|^expectedNativeRuntimeConsent$|^expectedToolOverrides$|^expectedMarkedUnreadAt$|^expectedSidebarRoot$|^expectedCategory$|^expectedArchived$|^expectedSidebarAncestors$|^label$|^autoLabel$|^icon$|^color$|^category$|^boardFace$|^boardPresentation$|^statusNote$|^attention$|^ttlMinutes$|^archived$|^requestArchiveUndo$|^pinned$|^sidebarRoot$|^createdIndependently$|^snoozedUntil$|^unread$|^contextWindow$|^thinkingLevel$|^cyberAccessProgram$|^fastMode$|^toolOverrides$|^verboseLevel$|^traceLevel$|^reasoningLevel$|^responseUsage$|^elevatedLevel$|^execHost$|^execSecurity$|^execAsk$|^execNode$|^permissionMode$|^communication$|^sandboxMode$|^nativeRuntimeConsent$|^model$|^agentRuntime$|^completionOwnerSessionKey$|^inheritedToolPolicyVersion$|^inheritedToolAllow$|^inheritedToolDeny$|^sendPolicy$|^groupActivation$)/u,
-    /(^key$|^agentId$|^expectedSessionId$|^expectedSidebarRoot$|^expectedCategory$)/u,
+    /(^key$|^agentId$|^archiveUndoToken$|^expectedArchivedAt$|^expectedSessionId$|^expectedLifecycleRevision$|^expectedPermissionMode$|^expectedSandboxMode$|^expectedNativeRuntimeConsent$|^expectedToolOverrides$|^expectedMarkedUnreadAt$|^expectedCreatedIndependently$|^expectedCategory$|^expectedArchived$|^expectedSidebarAncestors$|^label$|^autoLabel$|^icon$|^color$|^category$|^boardFace$|^boardPresentation$|^statusNote$|^attention$|^ttlMinutes$|^archived$|^requestArchiveUndo$|^pinned$|^createdIndependently$|^snoozedUntil$|^unread$|^contextWindow$|^thinkingLevel$|^cyberAccessProgram$|^fastMode$|^toolOverrides$|^verboseLevel$|^traceLevel$|^reasoningLevel$|^responseUsage$|^elevatedLevel$|^execHost$|^execSecurity$|^execAsk$|^execNode$|^permissionMode$|^communication$|^sandboxMode$|^nativeRuntimeConsent$|^model$|^agentRuntime$|^completionOwnerSessionKey$|^inheritedToolPolicyVersion$|^inheritedToolAllow$|^inheritedToolDeny$|^sendPolicy$|^groupActivation$)/u,
+    /(^key$|^agentId$|^expectedSessionId$|^expectedCreatedIndependently$|^expectedCategory$)/u,
     /(^send$|^receive$)/u,
     /(^sessionKey$|^agentId$|^sessionId$|^goalId$|^operationId$|^issuedAtMs$|^action$|^objective$|^expectedGoalUpdatedAt$|^expectedRunId$)/u,
     /(^sessionKey$|^agentId$|^sessionId$|^goalId$|^operationId$|^issuedAtMs$|^action$|^objective$)/u,
@@ -1450,8 +1450,8 @@ var External = [
     /(^sessionKey$|^agentId$|^sessionId$|^goalId$|^operationId$|^issuedAtMs$)/u,
     /(^sessionKey$|^agentId$|^sessionId$|^reviewId$|^idempotencyKey$)/u,
     /(^targets$|^patch$)/u,
-    /(^key$|^expectedMarkedUnreadAt$|^expectedSidebarRoot$|^expectedCategory$|^expectedArchived$|^expectedSidebarAncestors$|^agentId$|^expectedSessionId$|^expectedLifecycleRevision$|^expectedSandboxMode$|^expectedPermissionMode$|^expectedNativeRuntimeConsent$)/u,
-    /(^label$|^autoLabel$|^icon$|^color$|^category$|^boardFace$|^boardPresentation$|^statusNote$|^attention$|^ttlMinutes$|^archived$|^requestArchiveUndo$|^pinned$|^sidebarRoot$|^createdIndependently$|^snoozedUntil$|^unread$|^contextWindow$|^thinkingLevel$|^cyberAccessProgram$|^fastMode$|^toolOverrides$|^verboseLevel$|^traceLevel$|^reasoningLevel$|^responseUsage$|^elevatedLevel$|^execHost$|^execSecurity$|^execAsk$|^execNode$|^permissionMode$|^communication$|^sandboxMode$|^nativeRuntimeConsent$|^model$|^agentRuntime$|^completionOwnerSessionKey$|^inheritedToolPolicyVersion$|^inheritedToolAllow$|^inheritedToolDeny$|^sendPolicy$|^groupActivation$)/u,
+    /(^key$|^expectedMarkedUnreadAt$|^expectedCreatedIndependently$|^expectedCategory$|^expectedArchived$|^expectedSidebarAncestors$|^agentId$|^expectedSessionId$|^expectedLifecycleRevision$|^expectedSandboxMode$|^expectedPermissionMode$|^expectedNativeRuntimeConsent$)/u,
+    /(^label$|^autoLabel$|^icon$|^color$|^category$|^boardFace$|^boardPresentation$|^statusNote$|^attention$|^ttlMinutes$|^archived$|^requestArchiveUndo$|^pinned$|^createdIndependently$|^snoozedUntil$|^unread$|^contextWindow$|^thinkingLevel$|^cyberAccessProgram$|^fastMode$|^toolOverrides$|^verboseLevel$|^traceLevel$|^reasoningLevel$|^responseUsage$|^elevatedLevel$|^execHost$|^execSecurity$|^execAsk$|^execNode$|^permissionMode$|^communication$|^sandboxMode$|^nativeRuntimeConsent$|^model$|^agentRuntime$|^completionOwnerSessionKey$|^inheritedToolPolicyVersion$|^inheritedToolAllow$|^inheritedToolDeny$|^sendPolicy$|^groupActivation$)/u,
     /(^key$|^agentId$|^pluginId$|^namespace$|^value$|^unset$)/u,
     /(^key$|^agentId$|^reason$|^expectedSessionId$)/u,
     /(^key$|^agentId$|^deleteTranscript$|^expectedSessionId$|^expectedLifecycleRevision$|^expectedSessionUpdatedAt$|^emitLifecycleHooks$|^archivedOnly$)/u,
@@ -16304,9 +16304,9 @@ var External = [
     (value.expectedMarkedUnreadAt === void 0 ||
       !("expectedMarkedUnreadAt" in value) ||
       check_2437(value.expectedMarkedUnreadAt)) &&
-    (value.expectedSidebarRoot === void 0 ||
-      !("expectedSidebarRoot" in value) ||
-      check_64(value.expectedSidebarRoot)) &&
+    (value.expectedCreatedIndependently === void 0 ||
+      !("expectedCreatedIndependently" in value) ||
+      check_64(value.expectedCreatedIndependently)) &&
     (value.expectedCategory === void 0 ||
       !("expectedCategory" in value) ||
       check_2438(value.expectedCategory)) &&
@@ -16333,7 +16333,6 @@ var External = [
       !("requestArchiveUndo" in value) ||
       check_331(value.requestArchiveUndo)) &&
     (value.pinned === void 0 || !("pinned" in value) || check_64(value.pinned)) &&
-    (value.sidebarRoot === void 0 || !("sidebarRoot" in value) || check_64(value.sidebarRoot)) &&
     (value.createdIndependently === void 0 ||
       !("createdIndependently" in value) ||
       check_331(value.createdIndependently)) &&
@@ -16411,7 +16410,7 @@ var External = [
     !Array.isArray(value) &&
     "key" in value &&
     "expectedSessionId" in value &&
-    "expectedSidebarRoot" in value &&
+    "expectedCreatedIndependently" in value &&
     "expectedCategory" in value &&
     Object.getOwnPropertyNames(value).every(
       (unique_1617, unique_1618) => External[819].test(unique_1617) || check_2(value[unique_1617]),
@@ -16419,7 +16418,7 @@ var External = [
     check_6(value.key) &&
     (value.agentId === void 0 || !("agentId" in value) || check_65(value.agentId)) &&
     check_6(value.expectedSessionId) &&
-    check_99(value.expectedSidebarRoot) &&
+    check_99(value.expectedCreatedIndependently) &&
     check_2441(value.expectedCategory),
   check_2441 = (value) => check_50(value) || check_14(value),
   check_2442 = (value) => check_401(value) || check_402(value) || check_14(value),
@@ -16607,9 +16606,9 @@ var External = [
     (value.expectedMarkedUnreadAt === void 0 ||
       !("expectedMarkedUnreadAt" in value) ||
       check_2437(value.expectedMarkedUnreadAt)) &&
-    (value.expectedSidebarRoot === void 0 ||
-      !("expectedSidebarRoot" in value) ||
-      check_64(value.expectedSidebarRoot)) &&
+    (value.expectedCreatedIndependently === void 0 ||
+      !("expectedCreatedIndependently" in value) ||
+      check_64(value.expectedCreatedIndependently)) &&
     (value.expectedCategory === void 0 ||
       !("expectedCategory" in value) ||
       check_2438(value.expectedCategory)) &&
@@ -16659,7 +16658,6 @@ var External = [
       !("requestArchiveUndo" in value) ||
       check_331(value.requestArchiveUndo)) &&
     (value.pinned === void 0 || !("pinned" in value) || check_64(value.pinned)) &&
-    (value.sidebarRoot === void 0 || !("sidebarRoot" in value) || check_64(value.sidebarRoot)) &&
     (value.createdIndependently === void 0 ||
       !("createdIndependently" in value) ||
       check_331(value.createdIndependently)) &&

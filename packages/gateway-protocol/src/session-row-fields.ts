@@ -45,7 +45,6 @@ export const SESSION_DASHBOARD_ROW_FIELDS: ReadonlySet<string> = new Set([
   "pinned",
   "pinnedAt",
   "isDock",
-  "sidebarRoot",
   "createdIndependently",
   "spawnedBy",
   "controlOwnerSessionKey",

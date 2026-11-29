@@ -65,7 +65,10 @@ suite.define(() => {
           await parent.waitFor();
           await page.getByText("Retained conversation.", { exact: true }).waitFor();
         };
-        const expectPatch = async (field: "sidebarRoot" | "category", value: boolean | string) => {
+        const expectPatch = async (
+          field: "createdIndependently" | "category",
+          value: boolean | string,
+        ) => {
           expect(
             (await waitForPatch(gateway, (params) => params[field] === value)).params,
           ).toMatchObject({
@@ -86,7 +89,7 @@ suite.define(() => {
         expect(await count("Move to top level")).toBe(Number(!independent));
         if (!independent) {
           await menu.getByText("Move to top level", { exact: true }).click();
-          await expectPatch("sidebarRoot", true);
+          await expectPatch("createdIndependently", true);
           await expectConversation();
           return;
         }

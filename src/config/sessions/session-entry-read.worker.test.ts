@@ -94,7 +94,7 @@ it("hydrates only requested snapshots while retaining exact-read lifecycle and a
     const sessionKey = "agent:main:scoped-snapshots";
     const sessionId = "snapshot-session";
     const parent = "agent:main:dashboard:parent";
-    const lineage = { sidebarRoot: true, parentSessionKey: parent, spawnedBy: parent };
+    const lineage = { createdIndependently: true, parentSessionKey: parent, spawnedBy: parent };
     const entry = {
       sessionId,
       ...lineage,

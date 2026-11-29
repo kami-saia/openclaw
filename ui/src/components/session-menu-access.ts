@@ -51,7 +51,7 @@ export function sessionMenuReasons(params: {
   const renameReason = patchReason("sessionsView.renamePermissionDenied", { label: null }, true);
   const promotionReason = !session.sessionId?.trim()
     ? t("sessionsView.lifecycleIdentityRequired")
-    : patchReason("sessionsView.promotePermissionDenied", { sidebarRoot: true }, true);
+    : patchReason("sessionsView.promotePermissionDenied", { createdIndependently: true }, true);
   const iconReason = patchReason("sessionsView.iconPermissionDenied", { icon: null }, true);
   const colorReason = patchReason("sessionsView.colorPermissionDenied", { color: null }, true);
   const communicationReason = patchReason("sessionsView.communicationPermissionDenied", {

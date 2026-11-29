@@ -290,7 +290,7 @@ test.each([
       label: "Existing conversation",
       icon: "book",
       category: "Compatibility",
-      sidebarRoot: true,
+      createdIndependently: true,
     };
     const f = await createFixture(
       name.replaceAll(" ", "-"),

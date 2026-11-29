@@ -193,7 +193,6 @@ export const SessionRowSchema = Type.Object(
     archivedBy: Type.Optional(SessionCreatedActorSchema),
     archiveReason: Type.Optional(SessionEntryArchiveReasonSchema),
     pinned: Type.Optional(Type.Boolean()),
-    sidebarRoot: Type.Optional(Type.Boolean()),
     /** Created by sessions_create (or migrated); a top-level peer, never a subagent. */
     createdIndependently: Type.Optional(Type.Literal(true)),
     pinnedAt: Type.Optional(Type.Number()),

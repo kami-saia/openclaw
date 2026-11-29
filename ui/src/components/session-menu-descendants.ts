@@ -30,7 +30,7 @@ export function hasSessionArchiveDescendants(
       continue;
     }
     if (!isSubagentSessionKey(key)) {
-      if (!row?.sidebarRoot && !row?.category?.trim()) {
+      if (!row?.createdIndependently && !row?.category?.trim()) {
         return true;
       }
     } else if (!row) {

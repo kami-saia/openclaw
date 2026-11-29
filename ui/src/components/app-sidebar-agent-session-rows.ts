@@ -324,7 +324,7 @@ export function projectSidebarSessionReference({
   });
   const { rows, childSessionRowsByParent, isChildSessionVisible } = visibility;
   const involvedKeys = involvingMe ? new Set(rows.map((entry) => entry.key)) : null;
-  const scopedRow = { ...row, agentId, sidebarRoot: true };
+  const scopedRow = { ...row, agentId, createdIndependently: true as const };
   const own = navigationState.toSidebarSession(scopedRow);
   const projected = projectSessionTree({
     roots: [scopedRow],

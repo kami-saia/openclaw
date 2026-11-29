@@ -452,7 +452,7 @@ export function createSessionsListTool(opts?: {
           channel: derivedChannel,
           archived: entry.archived === true,
           ...(typeof entry.pinned === "boolean" ? { pinned: entry.pinned } : {}),
-          sidebarRoot: entry.sidebarRoot === true,
+          ...(entry.createdIndependently === true ? { createdIndependently: true as const } : {}),
           ...(typeof entry.hasBoard === "boolean" ? { hasBoard: entry.hasBoard } : {}),
           ...(rowLabel ? { label: rowLabel } : {}),
           ...(entry.createdActor

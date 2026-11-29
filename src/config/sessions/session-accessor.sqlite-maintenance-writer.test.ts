@@ -386,7 +386,7 @@ it("caps only the oldest eligible activity ties", async () => {
       "pinned",
       {
         pinnedAt: old,
-        sidebarRoot: true,
+        createdIndependently: true,
         spawnedBy: key("parent"),
         parentSessionKey: key("parent"),
       },

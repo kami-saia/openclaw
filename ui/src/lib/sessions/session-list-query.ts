@@ -251,7 +251,7 @@ export function canApplySessionListSnapshot(
       existing.spawnedBy !== next.spawnedBy ||
       existing.controlOwnerSessionKey !== next.controlOwnerSessionKey ||
       existing.parentSessionKey !== next.parentSessionKey ||
-      existing.sidebarRoot !== next.sidebarRoot ||
+      existing.createdIndependently !== next.createdIndependently ||
       (options.involvingMe === true &&
         (!viewerProfileId ||
           next.hiddenFromInvolvingMe !== false ||

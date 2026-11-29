@@ -249,7 +249,7 @@ export function buildSidebarSessionNavigationState(input: {
           kind: row.kind,
           pinned: row.pinned === true,
           pinnable: isPinnableUiSessionRow(row),
-          sidebarRoot: row.sidebarRoot,
+          createdIndependently: row.createdIndependently,
           snoozedUntil: row.snoozedUntil,
           archived: row.archived === true,
           visibility: row.visibility,
@@ -549,7 +549,7 @@ export function collectCategorizedChildRootRows(input: {
     (row) =>
       !scopedRootKeys.has(row.key) &&
       !isSubagentSessionKey(row.key) &&
-      (row.sidebarRoot === true || normalizeOptionalString(row.category) != null) &&
+      (row.createdIndependently === true || normalizeOptionalString(row.category) != null) &&
       resolveUiSessionNavigationParentKey(row) != null &&
       sessionMatchesVisibleSessionScope(row, input.visibilityOptions),
   );

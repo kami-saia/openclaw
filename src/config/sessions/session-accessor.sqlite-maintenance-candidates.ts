@@ -20,7 +20,7 @@ const maintenanceFields = [
   "lastInteractionAt",
   "sessionStartedAt",
   "pinnedAt",
-  "sidebarRoot",
+  "createdIndependently",
   "spawnedBy",
   "parentSessionKey",
   "modelSelectionLocked",

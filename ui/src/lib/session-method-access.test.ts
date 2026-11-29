@@ -252,7 +252,7 @@ describe("readSessionMethodAccess", () => {
     for (const patch of [
       { model: "test-model" },
       { archived: true, pinned: false },
-      { sidebarRoot: true },
+      { createdIndependently: true },
       {},
     ]) {
       expect(

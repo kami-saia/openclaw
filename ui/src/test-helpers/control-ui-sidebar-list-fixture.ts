@@ -55,7 +55,7 @@ function sessionEntryPair(row: GatewaySessionRow): SessionEntryPair {
       pinnedAt: row.pinned ? row.pinnedAt : undefined,
       spawnedBy: row.spawnedBy,
       parentSessionKey: row.parentSessionKey,
-      sidebarRoot: row.sidebarRoot,
+      createdIndependently: row.createdIndependently,
     },
   ];
 }

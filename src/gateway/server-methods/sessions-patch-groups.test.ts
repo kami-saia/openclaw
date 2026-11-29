@@ -29,7 +29,7 @@ function target(index: number, agentId: string, depth?: number): PreparedPatchTa
             expectedSidebarAncestors: Array.from({ length: depth }, (_, ancestor) => ({
               key: "ancestor-" + ancestor,
               expectedSessionId: "ancestor-" + ancestor,
-              expectedSidebarRoot: false,
+              expectedCreatedIndependently: false,
               expectedCategory: null,
             })),
           }),

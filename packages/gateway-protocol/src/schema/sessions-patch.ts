@@ -47,8 +47,6 @@ const SessionsPatchMutationProperties = {
   archived: Type.Optional(Type.Boolean()),
   requestArchiveUndo: Type.Optional(Type.Literal(true)),
   pinned: Type.Optional(Type.Boolean()),
-  /** Independent sidebar placement without changing origin or execution ownership. */
-  sidebarRoot: Type.Optional(Type.Boolean()),
   /** One-way migration for legacy sessions created before sessions_create stamped independence. */
   createdIndependently: Type.Optional(Type.Literal(true)),
   snoozedUntil: Type.Optional(
@@ -109,13 +107,13 @@ const SessionSidebarAncestorExpectationSchema = closedObject({
   key: NonEmptyString,
   agentId: Type.Optional(NonEmptyString),
   expectedSessionId: NonEmptyString,
-  expectedSidebarRoot: Type.Boolean(),
+  expectedCreatedIndependently: Type.Boolean(),
   expectedCategory: Type.Union([SessionLabelString, Type.Null()]),
 });
 
 const SessionOrganizationExpectations = {
-  /** False also matches an absent promotion flag. */
-  expectedSidebarRoot: Type.Optional(Type.Boolean()),
+  /** False also matches an absent independence flag. */
+  expectedCreatedIndependently: Type.Optional(Type.Boolean()),
   /** Null asserts no organization bucket. */
   expectedCategory: Type.Optional(Type.Union([SessionLabelString, Type.Null()])),
   /** Compare archive state before any cancellation or mutation. */

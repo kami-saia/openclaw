@@ -12,7 +12,7 @@ it("discovers persistent descendants behind workers and preserves unloaded disco
   expect(hasSessionArchiveDescendants(worker, [root, worker, child])).toBe(false);
   expect(hint([root])).toBe(true);
   expect(hint([root, { ...worker, childSessions: [] }])).toBe(false);
-  expect(hint([root, worker, { ...child, sidebarRoot: true }])).toBe(false);
+  expect(hint([root, worker, { ...child, createdIndependently: true }])).toBe(false);
   expect(hint([root, worker, { ...child, category: "Separate" }])).toBe(false);
   expect(hint([root, { ...worker, archived: true }, child])).toBe(false);
   expect(hint([root, { ...worker, childSessions: [root.key] }])).toBe(false);

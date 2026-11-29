@@ -20,7 +20,7 @@ function entries(): SessionEntryPair[] {
       pinnedAt: i % 7 === 0 ? i % 13 : undefined,
       parentSessionKey: i % 3 === 0 ? "agent:main:main" : "agent:main:dashboard:parent",
       spawnedBy: i % 9 === 0 ? "agent:main:main" : undefined,
-      sidebarRoot: i % 11 === 0,
+      createdIndependently: i % 11 === 0,
     },
   ]);
 }
@@ -54,7 +54,7 @@ describe("sortAndLimitSessionEntries", () => {
     );
 
     input[1]![1].pinnedAt = 1000;
-    input[1]![1].sidebarRoot = true;
+    input[1]![1].createdIndependently = true;
     const updated = input.toSorted(compareSessionEntryPairs).slice(0, 100);
     eligibility.mockClear();
     expect(sortAndLimitSessionEntries(input, 100, undefined)).toEqual(updated);
@@ -100,7 +100,7 @@ describe("sortAndLimitSessionEntries", () => {
             lastActivityAt: clock(),
             lastInteractionAt: clock(),
             pinnedAt: clock(),
-            sidebarRoot: random() % 5 === 0,
+            createdIndependently: random() % 5 === 0,
             spawnedBy: random() % 5 === 0 ? "agent:main:main" : undefined,
             parentSessionKey:
               random() % 2 === 0 ? "agent:main:main" : "agent:main:dashboard:parent",

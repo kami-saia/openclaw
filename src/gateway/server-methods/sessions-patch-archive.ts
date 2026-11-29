@@ -216,8 +216,8 @@ async function prepareSessionPatchArchive(
     expected: params.target.initialEntry,
     fields: [
       ...archivePolicyFields,
-      ...(params.target.fullPatch.expectedSidebarRoot !== undefined
-        ? ["sidebarRoot" as const]
+      ...(params.target.fullPatch.expectedCreatedIndependently !== undefined
+        ? ["createdIndependently" as const]
         : []),
       ...(params.target.fullPatch.expectedCategory !== undefined ? ["category" as const] : []),
     ],

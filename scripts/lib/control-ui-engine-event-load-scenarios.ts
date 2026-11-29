@@ -89,7 +89,6 @@ const eventLoadRowDefaults: Record<string, unknown> = {
   chatType: "direct",
   archived: false,
   pinned: false,
-  sidebarRoot: false,
   unread: false,
   effectiveFastMode: false,
   effectiveFastModeSource: "default",
@@ -125,7 +124,7 @@ const eventLoadRowDefaults: Record<string, unknown> = {
   sessionModelRevision: "synthetic-event-load-model-revision-000000000",
 };
 const eventLoadReferenceFields =
-  "activeRunIds activitySummary agentRuntime archived chatType contextTokens createdActor createdAt createdVia displayName effectiveCommunication effectiveFastMode effectiveFastModeSource effectiveResponseUsage fastAutoOnSeconds hasActiveRun kind label model modelOverrideSource modelProvider owner parentSessionKey permissionModePending pinned runtimeSelectionLocked sessionId sharingRole sidebarRoot spawnDepth titlePending totalTokensFresh unread updatedAt visibility".split(
+  "activeRunIds activitySummary agentRuntime archived chatType contextTokens createdActor createdAt createdVia displayName effectiveCommunication effectiveFastMode effectiveFastModeSource effectiveResponseUsage fastAutoOnSeconds hasActiveRun kind label model modelOverrideSource modelProvider owner parentSessionKey permissionModePending pinned runtimeSelectionLocked sessionId sharingRole spawnDepth titlePending totalTokensFresh unread updatedAt visibility".split(
     " ",
   );
 

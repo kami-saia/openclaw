@@ -1355,9 +1355,9 @@ internal fun sessionParentLinks(entries: List<ChatSessionEntry>): Map<String, St
   val candidateParents =
     buildMap {
       entries.forEach { entry ->
-        // Pinned and filed rows, and rows the Gateway marks as sidebar roots, keep their own place.
+        // Pinned and filed rows, and independently created rows, keep their own place.
         if (entry.pinned == true || !entry.category.isNullOrBlank()) return@forEach
-        if (entry.sidebarRoot == true && entry.classification != "subagent" && ":subagent:" !in entry.key) return@forEach
+        if (entry.createdIndependently == true && entry.classification != "subagent" && ":subagent:" !in entry.key) return@forEach
         val parentKey =
           entry.parentSessionKey?.trim()?.takeIf(String::isNotEmpty)
             ?: entry.spawnedBy?.trim()?.takeIf(String::isNotEmpty)

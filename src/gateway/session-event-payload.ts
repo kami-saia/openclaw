@@ -87,7 +87,6 @@ export function buildGatewaySessionSnapshot(params: {
     archiveReason: sessionRow.archiveReason ?? null,
     // Reserve the original wire slots; the shared producer never supplies a personal value.
     pinned: params.includeLegacyPins ? (sessionRow.pinned ?? false) : undefined,
-    sidebarRoot: sessionRow.sidebarRoot ?? false,
     pinnedAt: params.includeLegacyPins ? (sessionRow.pinnedAt ?? null) : undefined,
     snoozedUntil: sessionRow.snoozedUntil ?? null,
     snoozedAt: sessionRow.snoozedAt ?? null,

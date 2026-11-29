@@ -161,7 +161,7 @@ it.each([
 it.each([true, false])("resets routing and runtime handles (forced=$0)", (forceNew) => {
   const preferences = {
     pinnedAt: NOW_MS - 500,
-    sidebarRoot: true,
+    createdIndependently: true,
     label: "Scheduled check",
     displayName: "My scheduled check",
     category: "Automations",

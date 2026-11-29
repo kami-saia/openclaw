@@ -53,7 +53,9 @@ async function mountFamily() {
       patches.push(params);
       family.child = {
         ...child,
-        ...(typeof params.sidebarRoot === "boolean" ? { sidebarRoot: params.sidebarRoot } : {}),
+        ...(typeof params.createdIndependently === "boolean"
+          ? { createdIndependently: params.createdIndependently }
+          : {}),
         category: typeof params.category === "string" ? params.category : undefined,
         updatedAt: (child.updatedAt ?? 1) + 1,
       };
@@ -91,7 +93,7 @@ it.each(["existing group", "new group"])(
         await operation;
       }
       expect(patches).toEqual([
-        expect.objectContaining({ category: "Projects", sidebarRoot: true }),
+        expect.objectContaining({ category: "Projects", createdIndependently: true }),
       ]);
       family.parent = { ...family.parent, archived: false, updatedAt: 10 };
       family.child = { ...family.child, category: undefined, updatedAt: 11 };
@@ -99,7 +101,7 @@ it.each(["existing group", "new group"])(
       await sidebar.updateComplete;
       expect(sidebar.findSidebarSessionByKey(family.child.key)).toMatchObject({
         isChild: false,
-        sidebarRoot: true,
+        createdIndependently: true,
       });
       expect(family.child).toMatchObject({
         sessionId: "child-id",
@@ -124,18 +126,17 @@ it.each(["existing group", "new group"])(
   },
 );
 
-it("moves a demoted saved child out of Pinned without forgetting its pin", async () => {
+it("moves an independent saved child into Pinned", async () => {
   const { sidebar, sessions, family } = await mountFamily();
   const key = family.child.key;
   sidebar.sidebarEntries = [`session:${key}`];
-  const placementsAfter = async (sidebarRoot: boolean) => {
-    await sessions.patch(key, { sidebarRoot });
-    await sidebar.updateComplete;
-    return [...sidebar.querySelectorAll(`.sidebar-recent-session[data-session-key="${key}"]`)].map(
+  const placements = () =>
+    [...sidebar.querySelectorAll(`.sidebar-recent-session[data-session-key="${key}"]`)].map(
       (row) => row.closest<HTMLElement>("[data-session-section]")?.dataset.sessionSection,
     );
-  };
-  expect(await placementsAfter(true)).toEqual(["pinned"]);
-  expect(await placementsAfter(false)).toEqual(["ungrouped"]);
-  expect(await placementsAfter(true)).toEqual(["pinned"]);
+  await sidebar.updateComplete;
+  expect(placements()).toEqual(["ungrouped"]);
+  await sessions.patch(key, { createdIndependently: true });
+  await sidebar.updateComplete;
+  expect(placements()).toEqual(["pinned"]);
 });

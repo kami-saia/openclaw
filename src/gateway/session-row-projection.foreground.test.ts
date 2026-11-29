@@ -213,7 +213,6 @@ it("retains transcript previews across metadata edits and consumes committed ali
       await sessions.patchSessionEntryCore(scope, () => ({
         displayName: `Renamed ${edit}`,
         pinnedAt: edit % 2 === 0 ? edit + 1 : undefined,
-        sidebarRoot: edit % 2 === 0 ? true : undefined,
         updatedAt: edit + 2,
       }));
       await projection.ensureMaterialized();
@@ -221,7 +220,6 @@ it("retains transcript previews across metadata edits and consumes committed ali
       await nextTurn();
       expect(snapshot(projection, query)).toMatchObject({
         displayName: `Renamed ${edit}`,
-        sidebarRoot: edit % 2 === 0,
         lastMessagePreview: "Original preview",
       });
     }

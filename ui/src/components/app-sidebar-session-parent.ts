@@ -39,7 +39,7 @@ export function resolveSidebarSessionParentKey(
   listedParentKey?: string,
 ): string | undefined {
   // sessions_create peers are top-level by definition; lineage stays for routing only.
-  if ((row?.sidebarRoot || row?.createdIndependently) && !isSubagentSessionKey(row.key)) {
+  if (row?.createdIndependently && !isSubagentSessionKey(row.key)) {
     return undefined;
   }
   const parentKey = resolveUiSessionNavigationParentKey(row) ?? listedParentKey;

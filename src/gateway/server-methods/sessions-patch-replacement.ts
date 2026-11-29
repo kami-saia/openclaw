@@ -118,7 +118,6 @@ function sessionPatchFields(targets: readonly PreparedPatchTarget[]) {
     "pluginOwnerId",
     "spawnedBy",
     "parentSessionKey",
-    "sidebarRoot",
     "archivedAt",
     ...fields,
   ];

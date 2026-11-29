@@ -238,7 +238,7 @@ const { ConnectionSessionRows }: typeof import("../../src/gateway/session-ancest
 fieldsHook.deregister();
 const fields = Object.fromEntries(
   `createdActor owner participants participantCount visibility channel subject groupChannel space
-   chatType origin archived archivedAt archivedBy archiveReason pinned sidebarRoot pinnedAt
+   chatType origin archived archivedAt archivedBy archiveReason pinned pinnedAt
    snoozedUntil snoozedAt unread lastReadAt markedUnreadAt agentStatus observerDigest lastActivityAt
    spawnedBy controlOwnerSessionKey swarmGroupId spawnedWorkspaceDir spawnedCwd deviceFolder
    permissionMode communication effectiveCommunication permissionModePending sessionRoot forkedFromParent
@@ -265,7 +265,6 @@ const rowFields = freezeTrustedJsonSnapshot({
   chatType: "direct",
   archived: false,
   pinned: false,
-  sidebarRoot: false,
   unread: false,
   lastReadAt: 1,
   lastActivityAt: 1,
