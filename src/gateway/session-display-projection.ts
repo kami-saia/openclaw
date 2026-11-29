@@ -3,6 +3,7 @@ import { asOptionalRecord as readRecord } from "@openclaw/normalization-core/rec
 import { truncateUtf16Safe } from "@openclaw/normalization-core/utf16-slice";
 import { isHeartbeatOkResponse } from "../auto-reply/heartbeat-filter.js";
 import type { SessionPreviewItem } from "../config/sessions/session-history-read.types.js";
+import { stripInterSessionPromptPrefixForDisplay } from "../sessions/input-provenance.js";
 import { projectAssistantDisplayContent } from "../shared/assistant-display-content.js";
 import { stripEnvelope } from "../shared/chat-envelope.js";
 import {
@@ -90,7 +91,8 @@ export function projectSessionDisplayMessage(
     return null;
   }
   if (role === "user") {
-    text = stripEnvelope(text).trim();
+    // Chat history hides the generated inter-session envelope; previews/titles must too.
+    text = stripInterSessionPromptPrefixForDisplay(stripEnvelope(text)).trim();
   }
   if (options.flattenMarkdown) {
     text = flattenMarkdownToPlainText(text);
