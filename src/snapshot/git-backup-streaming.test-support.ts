@@ -39,10 +39,14 @@ const created = await createGitBackup({
   databases: [{ path: sourcePath, identity }],
 });
 assert.ok(created.commit);
-assert.deepEqual(created.manifests[0]?.tables.content, expected);
+// 256 MiB crosses the chunk floor: this round trip also proves chunked restore
+// stays inside the small heap.
+const createdEntry = created.manifests[0]?.tables.content;
+assert.ok(createdEntry?.chunks && createdEntry.chunks > 1);
+assert.deepEqual({ rows: createdEntry.rows, sha256: createdEntry.sha256 }, expected);
 const restored = await restoreGitBackupRef({ repositoryPath, identity, targetPath });
 assert.ok(restored.tables.every((table) => table.ok));
-assert.deepEqual(restored.manifest.tables.content, expected);
+assert.deepEqual(restored.manifest.tables.content, createdEntry);
 const restoredDatabase = new DatabaseSync(targetPath, { readOnly: true });
 try {
   let seen = 0;
@@ -59,12 +63,12 @@ try {
 }
 const verified = await verifyGitBackupRef({ repositoryPath, identity });
 assert.ok(verified.tables.every((table) => table.ok));
-assert.deepEqual(verified.manifest.tables.content, expected);
+assert.deepEqual(verified.manifest.tables.content, createdEntry);
 
 // A missing Git blob must fail materialization without exposing a partial restore.
 const blob = await requireGitCommand(repositoryPath, [
   "rev-parse",
-  `${created.commit}:global/tables/content.jsonl`,
+  `${created.commit}:global/tables/content.0001.jsonl`,
 ]);
 await fs.unlink(path.join(repositoryPath, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
 const failedTarget = path.join(root, "failed.sqlite");

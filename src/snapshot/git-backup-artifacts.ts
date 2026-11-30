@@ -13,6 +13,7 @@ import {
   GIT_BACKUP_SCHEMA,
   GIT_BACKUP_TABLES,
   gitBackupScopePath,
+  gitBackupTableFiles,
   parseGitBackupManifest,
   type GitBackupManifest,
 } from "./git-backup-codec.js";
@@ -42,7 +43,9 @@ export function gitBackupArtifactFiles(manifest: GitBackupManifest): string[] {
   return [
     GIT_BACKUP_MANIFEST,
     GIT_BACKUP_SCHEMA,
-    ...Object.keys(manifest.tables).map((table) => path.join(GIT_BACKUP_TABLES, `${table}.jsonl`)),
+    ...Object.entries(manifest.tables).flatMap(([table, entry]) =>
+      gitBackupTableFiles(table, entry).map((file) => path.join(GIT_BACKUP_TABLES, file)),
+    ),
   ];
 }
 

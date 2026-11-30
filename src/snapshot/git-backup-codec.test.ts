@@ -127,3 +127,102 @@ it("preserves TEXT, storage classes, key order, quoted DDL, and CASE triggers", 
   ).rejects.toThrow(/incomplete input/iu);
   await expect(fs.stat(refusedTarget)).rejects.toMatchObject({ code: "ENOENT" });
 });
+
+it("splits large tables into stable content-defined chunks and restores them", async () => {
+  createGlobalDatabase(sourcePath);
+  const insertRows = (from: number, to: number) =>
+    withDatabase(sourcePath, (source) => {
+      const insert = source.prepare("INSERT INTO big_values (id, body) VALUES (?, ?)");
+      for (let id = from; id < to; id += 1) {
+        insert.run(id, `row-${id}-${"x".repeat(200)}`);
+      }
+    });
+  withDatabase(sourcePath, (source) =>
+    source.exec("CREATE TABLE big_values (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT"),
+  );
+  insertRows(0, 2_000);
+  const chunking = { minBytes: 4 * 1024, maxBytes: 64 * 1024, boundaryModulus: 16 };
+  const chunkedDump = () =>
+    dumpGitBackupDatabase({
+      snapshotPath: sourcePath,
+      outputPath,
+      identity: { role: "global" },
+      chunking,
+    });
+  const readChunks = async () => {
+    const files = (await fs.readdir(path.join(outputPath, "tables")))
+      .filter((file) => file.startsWith("big_values."))
+      .toSorted();
+    return Promise.all(
+      files.map(async (file) => ({
+        file,
+        content: await fs.readFile(path.join(outputPath, "tables", file), "utf8"),
+      })),
+    );
+  };
+
+  const first = await chunkedDump();
+  const entry = first.tables.big_values!;
+  expect(entry.rows).toBe(2_000);
+  expect(entry.chunks).toBeGreaterThan(3);
+  const before = await readChunks();
+  expect(before.map(({ file }) => file)).toEqual(
+    Array.from(
+      { length: entry.chunks! },
+      (_, i) => `big_values.${String(i).padStart(4, "0")}.jsonl`,
+    ),
+  );
+  expect(before.every(({ content }) => content.length > 0 && content.endsWith("\n"))).toBe(true);
+  await expect(fs.stat(path.join(outputPath, "tables", "big_values.jsonl"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  // Small tables keep the single-file layout and no chunk count.
+  expect(Object.values(first.tables).filter((table) => table.chunks !== undefined)).toHaveLength(1);
+
+  const restored = await restore({ role: "global" });
+  expect(restored.tables.every((table) => table.ok)).toBe(true);
+  expectDatabaseRows(targetPath, {
+    "SELECT count(*) AS n, sum(id) AS total FROM big_values": [{ n: 2_000, total: 1_999_000 }],
+  });
+
+  // Appending rows must leave earlier chunks byte-identical.
+  insertRows(2_000, 2_050);
+  await chunkedDump();
+  const after = await readChunks();
+  const unchanged = before
+    .slice(0, -1)
+    .every(({ file, content }) => after.find((chunk) => chunk.file === file)?.content === content);
+  expect(unchanged).toBe(true);
+});
+
+it("restores legacy single-file manifests without chunk counts", async () => {
+  createGlobalDatabase(sourcePath);
+  withDatabase(sourcePath, (source) =>
+    source.exec(`
+      CREATE TABLE legacy_values (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT;
+      INSERT INTO legacy_values VALUES (1, 'a'), (2, 'b');
+    `),
+  );
+  const manifest = await dump({ role: "global" });
+  expect(manifest.tables.legacy_values).toEqual({ rows: 2, sha256: expect.any(String) });
+  const raw = JSON.parse(await fs.readFile(path.join(outputPath, "manifest.json"), "utf8"));
+  expect(Object.values(raw.tables).some((entry) => "chunks" in (entry as object))).toBe(false);
+  await restore({ role: "global" });
+  expectDatabaseRows(targetPath, {
+    "SELECT id, body FROM legacy_values ORDER BY id": [
+      { id: 1, body: "a" },
+      { id: 2, body: "b" },
+    ],
+  });
+
+  await fs.writeFile(
+    path.join(outputPath, "manifest.json"),
+    JSON.stringify({
+      ...raw,
+      tables: { ...raw.tables, legacy_values: { ...raw.tables.legacy_values, chunks: 0 } },
+    }),
+  );
+  await expect(restore({ role: "global" }, path.join(root, "bad-chunks.sqlite"))).rejects.toThrow(
+    /invalid table entry/u,
+  );
+});
