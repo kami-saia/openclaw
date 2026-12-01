@@ -46,9 +46,42 @@ type PairingSetupPayload = {
   bootstrapToken: string;
   expiresAtMs?: number;
   tlsFingerprint?: string;
+  /** Relay fallback: the phone dials `pk` through `url` when no direct route works. */
+  relay?: PairingSetupRelay;
 };
 
+/** The paired-tunnel relay and the Gateway's tunnel endpoint key (`iroh:<hex>`). */
+export type PairingSetupRelay = { url: string; pk: string };
+
 const PAIRING_SETUP_MAX_URLS = 8;
+const RELAY_PEER_KEY_RE = /^iroh:[0-9a-f]{64}$/u;
+const RELAY_LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Same rule as `gateway.pairedTunnel.relayUrl`: https, plain http only on loopback. */
+function isPairingRelayUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && RELAY_LOOPBACK_HOSTS.has(url.hostname))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function parsePairingSetupRelay(value: unknown): PairingSetupRelay | undefined {
+  if (!isRecord(value) || Object.keys(value).length !== 2) {
+    return undefined;
+  }
+  const { url, pk } = value;
+  return typeof url === "string" &&
+    typeof pk === "string" &&
+    isPairingRelayUrl(url) &&
+    RELAY_PEER_KEY_RE.test(pk)
+    ? { url, pk }
+    : undefined;
+}
 
 export const PAIRING_GATEWAY_LOOPBACK_ERROR =
   "Gateway is only bound to loopback. Set gateway.publicOrigin to your public HTTPS origin, configure plugins.entries.device-pair.config.publicUrl, enable tailscale serve, or set gateway.bind=lan.";
@@ -449,12 +482,18 @@ export function decodePairingSetupCode(
     throw new Error("Invalid pairing setup payload.");
   }
 
+  const relay = decoded.relay === undefined ? undefined : parsePairingSetupRelay(decoded.relay);
+  if (decoded.relay !== undefined && !relay) {
+    throw new Error("Invalid pairing setup payload.");
+  }
+
   return {
     url,
     ...(urls ? { urls } : {}),
     bootstrapToken,
     ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
     ...(tlsFingerprint ? { tlsFingerprint } : {}),
+    ...(relay ? { relay } : {}),
   };
 }
 
@@ -473,6 +512,8 @@ export async function resolvePairingSetupFromConfig(
     networkInterfaces?: () => ReturnType<typeof os.networkInterfaces>;
     localTlsFingerprint?: string;
     loadLocalTlsFingerprint?: () => Promise<string | undefined>;
+    /** Paired-tunnel relay to name in the code; lets a loopback-only Gateway pair. */
+    relay?: PairingSetupRelay;
   } = {},
 ): Promise<PairingSetupResolution> {
   assertExplicitGatewayAuthModeWhenBothConfigured(cfg);
@@ -491,7 +532,11 @@ export async function resolvePairingSetupFromConfig(
     return { ok: false, error: authLabel.error };
   }
   const explicitPublicUrl = normalizeOptionalString(options.publicUrl);
-  const urlResult = await resolvePairingGatewayUrl(cfgForAuth, {
+  const relay = options.relay ? parsePairingSetupRelay(options.relay) : undefined;
+  if (options.relay && !relay) {
+    return { ok: false, error: "Paired-tunnel relay is invalid." };
+  }
+  let urlResult = await resolvePairingGatewayUrl(cfgForAuth, {
     env,
     publicUrl:
       explicitPublicUrl ??
@@ -503,6 +548,15 @@ export async function resolvePairingSetupFromConfig(
     runCommandWithTimeout: options.runCommandWithTimeout,
     networkInterfaces: options.networkInterfaces ?? os.networkInterfaces,
   });
+  if (relay && urlResult.error === PAIRING_GATEWAY_LOOPBACK_ERROR) {
+    // Reached only through the tunnel, which forwards to this Gateway: the url
+    // carries the path, and clients skip dialing a loopback url when a relay is named.
+    const scheme = options.forceSecure || cfgForAuth.gateway?.tls?.enabled === true ? "wss" : "ws";
+    urlResult = {
+      url: `${scheme}://127.0.0.1:${resolveGatewayPort(cfgForAuth, env)}`,
+      source: "gateway.pairedTunnel",
+    };
+  }
 
   if (!urlResult.url) {
     return { ok: false, error: urlResult.error ?? "Gateway URL unavailable." };
@@ -559,6 +613,7 @@ export async function resolvePairingSetupFromConfig(
       bootstrapToken: issued.token,
       expiresAtMs: issued.expiresAtMs,
       ...(directGatewayTlsFingerprint ? { tlsFingerprint: directGatewayTlsFingerprint } : {}),
+      ...(relay ? { relay } : {}),
     },
     authLabel: authLabel.label,
     urlSource: urlResult.source ?? "unknown",

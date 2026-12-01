@@ -334,6 +334,14 @@ export function createPairedTunnelService(params: {
     status: (): PairedTunnelStatus => status,
     /** The tunnel endpoint key setup codes name, once the child is ready. */
     serverKey: (): string | undefined => serverKey,
+    /**
+     * Resolves once the tunnel admits the pairing state as of this call, so a
+     * setup code is dialable by the time it is shown.
+     */
+    syncAdmission(): Promise<void> {
+      resync();
+      return queue.catch(() => undefined);
+    },
     /** Applies the current config: starts, restarts or stops the tunnel. */
     reconcileRuntimePolicy(): Promise<void> {
       return enqueue(reconcile);

@@ -303,3 +303,60 @@ it("omits a configured remote TLS pin from a cleartext setup URL", async () => {
     { preferRemoteUrl: true },
   );
 });
+
+const RELAY = { url: "https://relay.example", pk: "iroh:" + "ab".repeat(32) };
+it("round-trips a relay and rejects a malformed one", () => {
+  const withRelay = { ...PAYLOAD, relay: RELAY };
+  expect(decode(encode(withRelay))).toEqual(withRelay);
+  const local = { ...PAYLOAD, relay: { ...RELAY, url: "http://127.0.0.1:3340" } };
+  expect(decode(encode(local))).toEqual(local);
+  for (const relay of [
+    { ...RELAY, url: "http://relay.example" },
+    { ...RELAY, pk: "iroh:" + "AB".repeat(32) },
+    { ...RELAY, pk: "ab".repeat(32) },
+    { url: RELAY.url },
+    { ...RELAY, extra: 1 },
+    "https://relay.example",
+  ]) {
+    expect(() => decode(encode({ ...PAYLOAD, relay } as never))).toThrow(
+      "Invalid pairing setup payload",
+    );
+  }
+});
+it("lets a loopback-only Gateway pair through a named relay with full access", async () => {
+  await expect(resolve(config({ bind: "loopback" }), { env: {} })).resolves.toMatchObject({
+    ok: false,
+  });
+  const resolved = await resolve(mounted({ bind: "loopback", port: 19001 }), {
+    env: {},
+    relay: RELAY,
+  });
+  assert.ok(resolved.ok);
+  expect(resolved).toMatchObject({
+    urlSource: "gateway.pairedTunnel",
+    access: "full",
+    accessDowngraded: false,
+  });
+  expect(resolved.payload).toEqual({
+    url: "ws://127.0.0.1:19001/gateway",
+    bootstrapToken: "bootstrap-123",
+    expiresAtMs: 123,
+    relay: RELAY,
+  });
+});
+it("keeps a cleartext LAN route downgraded when a relay is named", async () => {
+  const resolved = await resolve(config({ bind: "lan" }), {
+    env: {},
+    networkInterfaces: () => ipv4("192.168.1.20"),
+    relay: RELAY,
+  });
+  assert.ok(resolved.ok);
+  expect(resolved).toMatchObject({ access: "limited", accessDowngraded: true });
+  expect(resolved.payload).toMatchObject({ url: "ws://192.168.1.20:18789", relay: RELAY });
+});
+it("refuses an invalid relay instead of issuing a code", async () => {
+  await expect(
+    resolve(config({ bind: "loopback" }), { env: {}, relay: { ...RELAY, pk: "bad" } }),
+  ).resolves.toEqual({ ok: false, error: "Paired-tunnel relay is invalid." });
+  expect(issueToken).not.toHaveBeenCalled();
+});

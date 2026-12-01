@@ -102,6 +102,27 @@ QR setup, join codes, and cloud enrollment preserve context paths in fully
 qualified URLs. The device-pair plugin's `/pair` command retains its historical
 origin-only URLs, including when the configured `publicUrl` contains a path.
 
+## Relay access
+
+When paired-tunnel relay access is on (`gateway.pairedTunnel.enabled` with
+`relayUrl`) and its tunnel is running, codes issued by the Gateway also carry
+`relay: { url, pk }`: the relay URL and the Gateway's tunnel endpoint key
+(`iroh:<hex>`). A client that understands it dials the Gateway end to end
+encrypted through that relay when no direct URL works; older clients ignore the
+field. The Gateway admits the code's one-time tunnel key before it returns the
+code, so it is dialable as soon as it is shown.
+
+With a relay, a loopback-only Gateway can issue codes instead of failing with
+the loopback-only error. Their `url` is `ws://127.0.0.1:<port>` (`wss://` with
+Gateway TLS) with `urlSource` `gateway.pairedTunnel`: it only names the path the
+tunnel forwards to. Clients must not dial a loopback `url` when `relay` is
+present and go straight to the relay. These codes get full access, because the
+bootstrap token only travels inside the tunnel.
+
+A plaintext LAN `ws://` URL stays limited even with a relay, since the client
+may still send the token over that direct route first. Join URLs and codes the
+CLI issues offline name no relay.
+
 ## Auth resolution (no `--remote`)
 
 Gateways with `gateway.auth.mode="trusted-proxy"` can generate setup codes without a shared token or password.

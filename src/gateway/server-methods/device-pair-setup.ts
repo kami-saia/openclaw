@@ -21,6 +21,7 @@ import {
   encodePairingSetupCode,
   PAIRING_GATEWAY_LOOPBACK_ERROR,
   resolvePairingSetupFromConfig,
+  type PairingSetupRelay,
 } from "../../pairing/setup-code.js";
 import { runCommandWithTimeout } from "../../process/exec.js";
 import {
@@ -33,7 +34,7 @@ import { VERSION } from "../../version.js";
 import { isLoopbackHost } from "../net.js";
 import { respondUnavailableOnThrow } from "./response.js";
 import { readGatewayRequestMutationAuthority } from "./session-mutation-guards.js";
-import type { GatewayRequestHandlers } from "./types.js";
+import type { GatewayRequestContext, GatewayRequestHandlers } from "./types.js";
 import { defineValidatedGatewayHandler } from "./validation.js";
 
 // Keep the rendered QR within the result schema's qrDataUrl bound. A pathological
@@ -86,6 +87,23 @@ async function resolveJoinPackage(): Promise<{ packageSpec: string; versionNote?
   };
 }
 
+/**
+ * The relay a setup code names: only while relay access runs and has its key.
+ * Join codes stay direct; `openclaw connect` does not dial relays.
+ */
+function resolvePairedTunnelRelay(
+  config: ReturnType<GatewayRequestContext["getRuntimeConfig"]>,
+  service: GatewayRequestContext["pairedTunnelService"],
+  params: { joinUrl?: boolean },
+): PairingSetupRelay | undefined {
+  const tunnel = config.gateway?.pairedTunnel;
+  const pk = service?.serverKey();
+  if (params.joinUrl === true || tunnel?.enabled !== true || !tunnel.relayUrl || !pk) {
+    return undefined;
+  }
+  return { url: tunnel.relayUrl, pk };
+}
+
 export const devicePairSetupHandlers: GatewayRequestHandlers = {
   "device.pair.setupCode": defineValidatedGatewayHandler(
     "device.pair.setupCode",
@@ -120,12 +138,14 @@ export const devicePairSetupHandlers: GatewayRequestHandlers = {
           : undefined;
         assertJoinCurrent?.();
         const requestPublicUrl = params.publicUrl;
+        const relay = resolvePairedTunnelRelay(config, context.pairedTunnelService, params);
         const resolved = await resolvePairingSetupFromConfig(config, {
           env: process.env,
           publicUrl: requestPublicUrl,
           preferRemoteUrl: params.preferRemoteUrl === true,
           useLocalGateway: config.gateway?.mode === "remote" && params.preferRemoteUrl !== true,
           localTlsFingerprint: context.gatewayTlsFingerprint,
+          ...(relay ? { relay } : {}),
           ...(params.joinUrl === true || params.bootstrapProfile
             ? {
                 bootstrapProfile:
@@ -155,6 +175,10 @@ export const devicePairSetupHandlers: GatewayRequestHandlers = {
             ),
           );
           return;
+        }
+        if (resolved.payload.relay) {
+          // The code is dialable through the relay as soon as it is shown.
+          await context.pairedTunnelService?.syncAdmission();
         }
         const setupCode = encodePairingSetupCode(resolved.payload);
         let joinUrl: string | undefined;

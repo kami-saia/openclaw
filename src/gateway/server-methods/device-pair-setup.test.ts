@@ -618,3 +618,62 @@ describe("device.pair.setupStatus", () => {
     expect(error?.message).toContain("state db locked");
   });
 });
+
+describe("device.pair.setupCode relay", () => {
+  const PK = "iroh:" + "ab".repeat(32);
+  const tunnelConfig = {
+    gateway: { pairedTunnel: { enabled: true, relayUrl: "https://relay.example" } },
+  };
+
+  async function runWithTunnel(
+    params: Record<string, unknown>,
+    config: Record<string, unknown>,
+    serverKey: string | undefined,
+  ) {
+    const order: string[] = [];
+    const service = {
+      serverKey: vi.fn(() => serverKey),
+      syncAdmission: vi.fn(async () => {
+        order.push("sync");
+      }),
+    };
+    const { options, respond } = createOptions(params, config);
+    Object.assign(options.context, { pairedTunnelService: service });
+    respond.mockImplementation(() => order.push("respond"));
+    await expectDefined(
+      devicePairSetupHandlers["device.pair.setupCode"],
+      "device.pair.setupCode handler",
+    )(options);
+    return { service, respond, order };
+  }
+
+  beforeEach(() => {
+    mocks.resolvePairingSetupFromConfig.mockReset();
+    mocks.encodePairingSetupCode.mockReset().mockReturnValue("SETUP-CODE-XYZ");
+    mocks.renderQrPngDataUrl.mockReset();
+  });
+
+  it("names the running relay and syncs admission before answering", async () => {
+    mocks.resolvePairingSetupFromConfig.mockImplementation(async (_cfg, opts) => ({
+      ...okResolution,
+      payload: { ...okResolution.payload, relay: opts.relay },
+    }));
+    const { order } = await runWithTunnel({ includeQr: false }, tunnelConfig, PK);
+    expect(mocks.resolvePairingSetupFromConfig).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.objectContaining({ relay: { url: "https://relay.example", pk: PK } }),
+    );
+    expect(order).toEqual(["sync", "respond"]);
+  });
+
+  it.each([
+    ["the tunnel has no key yet", {}, tunnelConfig, undefined],
+    ["relay access is off", {}, { gateway: { pairedTunnel: { enabled: false } } }, PK],
+    ["the code is a join URL", { joinUrl: true }, tunnelConfig, PK],
+  ])("names no relay when %s", async (_label, params, config, serverKey) => {
+    mocks.resolvePairingSetupFromConfig.mockResolvedValue({ ok: false, error: "stop" });
+    const { service } = await runWithTunnel({ includeQr: false, ...params }, config, serverKey);
+    expect(mocks.resolvePairingSetupFromConfig.mock.calls[0]?.[1]).not.toHaveProperty("relay");
+    expect(service.syncAdmission).not.toHaveBeenCalled();
+  });
+});

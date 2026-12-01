@@ -150,6 +150,15 @@ describe("paired tunnel service", () => {
     await vi.waitFor(() => expect(h.pushes.at(-1)).toEqual({ seq: 2, admitted: [] }));
   });
 
+  it("syncAdmission resolves only after a code issued before the call is admitted", async () => {
+    const h = harness({});
+    await h.service.reconcileRuntimePolicy();
+    await h.ready();
+    h.state.tokens = [{ token: "qr", expiresAtMs: 5_000 }];
+    await h.service.syncAdmission();
+    expect(h.pushes.at(-1)?.admitted).toEqual([await deriveBootstrapPeerKey("qr", SERVER_KEY)]);
+  });
+
   it("drops a setup code's key when it expires", async () => {
     vi.useFakeTimers();
     const h = harness({ tokens: [{ token: "qr", expiresAtMs: 2_000 }] });
