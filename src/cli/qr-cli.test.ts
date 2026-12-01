@@ -16,6 +16,10 @@ const mocks = vi.hoisted(() => ({
     diagnostics: [] as string[],
   })),
   renderTerminal: vi.fn(async () => "ASCII-QR"),
+  callGatewayFromCliWithTransport: vi.fn(async (): Promise<unknown> => {
+    throw new Error("gateway closed (1006): no close frame");
+  }),
+  canFallbackToImplicitLocalGateway: vi.fn(async () => true),
   issueDevicePairSetupBootstrapToken: vi.fn(async () => ({
     token: "bootstrap-123",
     expiresAtMs: 123,
@@ -47,6 +51,10 @@ vi.mock("../media/qr-terminal.ts", () => ({
 vi.mock("./command-secret-gateway.js", () => ({
   resolveCommandSecretRefsViaGateway: mocks.resolveCommandSecretRefsViaGateway,
 }));
+vi.mock("./gateway-rpc.js", () => ({
+  callGatewayFromCliWithTransport: mocks.callGatewayFromCliWithTransport,
+  canFallbackToImplicitLocalGateway: mocks.canFallbackToImplicitLocalGateway,
+}));
 vi.mock("../infra/device-bootstrap.js", () => ({
   issueDevicePairSetupBootstrapToken: mocks.issueDevicePairSetupBootstrapToken,
 }));
@@ -54,6 +62,8 @@ const loadConfig = mocks.loadConfig;
 const runCommandWithTimeout = mocks.runCommandWithTimeout;
 const resolveCommandSecretRefsViaGateway = mocks.resolveCommandSecretRefsViaGateway;
 const issueDevicePairSetupBootstrapToken = mocks.issueDevicePairSetupBootstrapToken;
+const callGatewayFromCliWithTransport = mocks.callGatewayFromCliWithTransport;
+const canFallbackToImplicitLocalGateway = mocks.canFallbackToImplicitLocalGateway;
 
 const { registerQrCli } = await import("./qr-cli.js");
 
@@ -199,6 +209,89 @@ describe("registerQrCli", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  describe("with a reachable Gateway", () => {
+    const gatewayResult = {
+      setupId: "setup-gw",
+      setupCode: "GATEWAY-SETUP-CODE",
+      gatewayUrl: "wss://gateway.example.test",
+      auth: "token",
+      urlSource: "gateway.tailscale.mode=serve",
+      access: "full",
+      expiresAtMs: 456,
+    };
+
+    it("issues the setup code through the Gateway without writing the pairing store", async () => {
+      loadConfig.mockReturnValue(createTokenGatewayConfig());
+      callGatewayFromCliWithTransport.mockResolvedValueOnce(gatewayResult);
+
+      await runQr(["--json"]);
+
+      expect(issueDevicePairSetupBootstrapToken).not.toHaveBeenCalled();
+      expect(callGatewayFromCliWithTransport).toHaveBeenCalledExactlyOnceWith(
+        "device.pair.setupCode",
+        {},
+        { includeQr: false },
+        expect.objectContaining({ scopes: ["operator.admin"], sharedStateMode: "read-only" }),
+      );
+      expect(runtime.writeJson).toHaveBeenCalledExactlyOnceWith({
+        setupCode: "GATEWAY-SETUP-CODE",
+        gatewayUrl: "wss://gateway.example.test",
+        auth: "token",
+        urlSource: "gateway.tailscale.mode=serve",
+        access: "full",
+      });
+    });
+
+    it.each([
+      { args: ["--limited"], expected: { bootstrapProfile: "limited" } },
+      { args: ["--voice-node"], expected: { bootstrapProfile: "voice-node" } },
+      {
+        args: ["--remote", "--url", "wss://override.example.test"],
+        expected: { publicUrl: "wss://override.example.test", preferRemoteUrl: true },
+      },
+    ])("forwards $args to the Gateway", async ({ args, expected }) => {
+      loadConfig.mockReturnValue(createTokenGatewayConfig());
+      callGatewayFromCliWithTransport.mockResolvedValueOnce(gatewayResult);
+
+      await runQr(["--setup-code-only", ...args]);
+
+      expect(callGatewayFromCliWithTransport).toHaveBeenCalledWith(
+        "device.pair.setupCode",
+        {},
+        { includeQr: false, ...expected },
+        expect.anything(),
+      );
+      expect(runtimeLog).toHaveBeenCalledWith("GATEWAY-SETUP-CODE");
+      expect(issueDevicePairSetupBootstrapToken).not.toHaveBeenCalled();
+    });
+
+    it("uses --token as the Gateway connection credential", async () => {
+      loadConfig.mockReturnValue(createTokenGatewayConfig());
+      callGatewayFromCliWithTransport.mockResolvedValueOnce(gatewayResult);
+
+      await runQr(["--setup-code-only", "--token", "override-tok"]);
+
+      expect(callGatewayFromCliWithTransport).toHaveBeenCalledWith(
+        "device.pair.setupCode",
+        { token: "override-tok" },
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it("does not fall back to a local write when the Gateway refuses", async () => {
+      loadConfig.mockReturnValue(createTokenGatewayConfig());
+      callGatewayFromCliWithTransport.mockRejectedValueOnce(
+        new Error("missing scope: operator.admin"),
+      );
+      canFallbackToImplicitLocalGateway.mockResolvedValueOnce(false);
+
+      await expectQrExit(["--setup-code-only"]);
+
+      expect(issueDevicePairSetupBootstrapToken).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

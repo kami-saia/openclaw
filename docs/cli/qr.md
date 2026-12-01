@@ -48,6 +48,12 @@ The printed approval commands preserve the active profile or container context.
 
 `--token` and `--password` are mutually exclusive. `--limited` and `--voice-node` are mutually exclusive.
 
+## Who issues the code
+
+The Gateway owns the device-pairing store, so `openclaw qr` asks the running Gateway to issue the setup code (`device.pair.setupCode`, which needs `operator.admin`). `--token` and `--password` authenticate that call, and the Gateway resolves the payload URL from its own configuration plus `--url`, `--public-url`, and `--remote`.
+
+When the implicit local Gateway is not running, the CLI issues the code itself from local configuration. It never falls back for an explicit or remote Gateway target, or when the Gateway refuses the request.
+
 ## Setup code contents
 
 The setup code carries an opaque, short-lived `bootstrapToken`, not the shared gateway token/password. For a `wss://` endpoint (or same-host loopback), the default bootstrap flow issues:
