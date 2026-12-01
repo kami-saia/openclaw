@@ -14,12 +14,14 @@ export type GitBackupTableEntry = { rows: number; sha256: string; chunks?: numbe
 // so one multi-GB transcript table cost a full compressed copy per daily commit.
 // Content-defined chunks keep every blob deltifiable and keep unchanged ranges
 // byte-identical: boundaries depend on the row key, not on byte offsets, so an
-// insert only rewrites the chunk it lands in.
+// insert only rewrites the chunk it lands in. Rows sort by primary key, so
+// appends land mid-table in every active session; small chunks keep each
+// backup's new loose objects near the real change (measured 1544 -> 484 MiB).
 export type GitBackupChunking = { minBytes: number; maxBytes: number; boundaryModulus: number };
 export const DEFAULT_GIT_BACKUP_CHUNKING: GitBackupChunking = {
-  minBytes: 16 * 1024 * 1024,
-  maxBytes: 192 * 1024 * 1024,
-  boundaryModulus: 8192,
+  minBytes: 1024 * 1024,
+  maxBytes: 8 * 1024 * 1024,
+  boundaryModulus: 256,
 };
 export const MAX_GIT_BACKUP_CHUNKS = 9999;
 
