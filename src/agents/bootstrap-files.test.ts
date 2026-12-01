@@ -380,10 +380,8 @@ describe("resolveBootstrapFilesForRun", () => {
             expect(
               files.filter((file) => file.path !== nestedPath).map((file) => file.name),
             ).toEqual(
-              // FORK: subagents also get SOUL.md + IDENTITY.md (SUBAGENT_BOOTSTRAP_ALLOWLIST).
-              mode === "subagent"
-                ? ["AGENTS.md", "SOUL.md", "IDENTITY.md"]
-                : ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md"],
+              // FORK: subagents get the same set as cron (CRON_BOOTSTRAP_ALLOWLIST).
+              ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md"],
             );
           }
         } finally {
@@ -421,11 +419,11 @@ describe("resolveBootstrapFilesForRun", () => {
       mode: "subagent",
       sessionKey: "agent:main:subagent:worker",
       relabeledName: "AGENTS.md",
-      // FORK: subagents also get SOUL.md + IDENTITY.md (see
-      // SUBAGENT_BOOTSTRAP_ALLOWLIST in workspace.ts). MEMORY.md stays excluded
+      // FORK: subagents also get SOUL.md + IDENTITY.md + USER.md (see
+      // CRON_BOOTSTRAP_ALLOWLIST in workspace.ts). MEMORY.md stays excluded
       // by the separate non-private filter, so the alias rejection this case
       // guards is unchanged.
-      expectedNames: ["AGENTS.md", "SOUL.md", "IDENTITY.md"],
+      expectedNames: ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md"],
     },
     {
       mode: "cron",

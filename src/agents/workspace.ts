@@ -802,17 +802,10 @@ async function ensureAgentWorkspaceOwned(
   };
 }
 
-// FORK: upstream gives subagents AGENTS.md only, to save tokens. That leaves
-// every spawned run with no identity at all, so weaker-persona models fall back
-// to generic assistant framing mid-task. SOUL.md is the identity, not optional
-// reference material - cron runs already get it. MEMORY.md stays excluded by
-// the separate non-private filter above.
-const SUBAGENT_BOOTSTRAP_ALLOWLIST = new Set([
-  DEFAULT_AGENTS_FILENAME,
-  DEFAULT_SOUL_FILENAME,
-  DEFAULT_IDENTITY_FILENAME,
-]);
-
+// FORK: upstream gives subagents AGENTS.md only. With no identity, weaker-persona
+// models fall back to generic assistant framing mid-task; with no USER.md they
+// can't predict the user's judgment. Subagents get the cron set; MEMORY.md stays
+// excluded by the separate non-private filter.
 const CRON_BOOTSTRAP_ALLOWLIST = new Set([
   DEFAULT_AGENTS_FILENAME,
   DEFAULT_SOUL_FILENAME,
@@ -858,10 +851,7 @@ export function filterBootstrapFilesForSession(
   const privacyFilteredFiles = isNonPrivate
     ? filterRootMemoryBootstrapFiles(files, workspaceDir)
     : files;
-  if (isSubagent) {
-    return privacyFilteredFiles.filter((file) => SUBAGENT_BOOTSTRAP_ALLOWLIST.has(file.name));
-  }
-  if (isCron) {
+  if (isSubagent || isCron) {
     return privacyFilteredFiles.filter((file) => CRON_BOOTSTRAP_ALLOWLIST.has(file.name));
   }
   return privacyFilteredFiles;

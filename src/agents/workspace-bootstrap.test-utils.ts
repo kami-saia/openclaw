@@ -191,8 +191,8 @@ export function registerWorkspaceBootstrapTests() {
     it.each([
       [undefined, mockFiles],
       ["agent:default:chat:main", mockFiles],
-      // FORK(b1be083f250): subagents also get SOUL.md + IDENTITY.md; MEMORY/USER stay out.
-      ["agent:default:subagent:task-1", mockFiles.slice(0, 3)],
+      // FORK: subagents get SOUL.md + IDENTITY.md + USER.md like cron; MEMORY stays out.
+      ["agent:default:subagent:task-1", mockFiles.slice(0, 4)],
       ["agent:default:cron:daily-check", mockFiles.slice(0, 4)],
     ] as const)("filters bootstrap files for %s", (session, expected) => {
       expect(filterBootstrapFilesForSession(mockFiles, session)).toStrictEqual(expected);
