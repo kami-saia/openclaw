@@ -22,6 +22,18 @@ export type PairedTunnelStatus =
 /** Longest delay Node timers accept; a later expiry re-arms when this fires. */
 const MAX_TIMER_MS = 2_147_483_647;
 
+/**
+ * How long a setup code's key stays admitted after the code is consumed. The
+ * consume commits before hello-ok (which carries the device token) is written,
+ * so dropping the key at once could close the redeeming tunnel mid-handshake.
+ * The key carries no credential once consumed: the code no longer verifies and
+ * device tokens bind to the device's own key. Revocation never waits on this.
+ */
+export const CONSUMED_SETUP_CODE_GRACE_MS = 30_000;
+
+/** Retry delays after admission cannot be read; the last one repeats. */
+const RESYNC_RETRY_MS = [1_000, 5_000, 30_000] as const;
+
 type Logger = { info: (message: string) => void; warn: (message: string) => void };
 
 type LiveBootstrapToken = { token: string; expiresAtMs: number };
@@ -82,8 +94,16 @@ export async function resolvePairedTunnelAdmission(params: {
   paired: readonly PairedDevice[];
   tokens: readonly LiveBootstrapToken[];
   nowMs: number;
-}): Promise<{ admitted: string[]; nextExpiryMs: number | undefined }> {
+  /** Setup-code keys still in their post-consume grace, by grace end. */
+  graceUntil?: ReadonlyMap<string, number>;
+}): Promise<{
+  admitted: string[];
+  nextExpiryMs: number | undefined;
+  /** Live setup-code keys, by code expiry. */
+  bootstrapKeys: Map<string, number>;
+}> {
   const admitted = new Set<string>();
+  const bootstrapKeys = new Map<string, number>();
   for (const device of params.paired) {
     const key = holdsLiveToken(device) ? devicePeerKey(device.publicKey) : undefined;
     if (key) {
@@ -95,11 +115,19 @@ export async function resolvePairedTunnelAdmission(params: {
     if (live.expiresAtMs < params.nowMs) {
       continue;
     }
-    admitted.add(await deriveBootstrapPeerKey(live.token, params.serverKey));
+    const key = await deriveBootstrapPeerKey(live.token, params.serverKey);
+    admitted.add(key);
+    bootstrapKeys.set(key, live.expiresAtMs);
     nextExpiryMs =
       nextExpiryMs === undefined ? live.expiresAtMs : Math.min(nextExpiryMs, live.expiresAtMs);
   }
-  return { admitted: [...admitted].toSorted(), nextExpiryMs };
+  for (const [key, until] of params.graceUntil ?? []) {
+    if (until >= params.nowMs) {
+      admitted.add(key);
+      nextExpiryMs = nextExpiryMs === undefined ? until : Math.min(nextExpiryMs, until);
+    }
+  }
+  return { admitted: [...admitted].toSorted(), nextExpiryMs, bootstrapKeys };
 }
 
 async function defaultAdmissionSource(): Promise<PairedTunnelAdmissionSource> {
@@ -139,6 +167,10 @@ export function createPairedTunnelService(params: {
   // Every lifecycle step and resync runs in order on one queue.
   let queue: Promise<void> = Promise.resolve();
   let resyncQueued = false;
+  // Setup-code keys seen on the last resync (by code expiry) and those in grace.
+  let lastBootstrapKeys = new Map<string, number>();
+  let graceUntil = new Map<string, number>();
+  let retryAttempt = 0;
 
   const enqueue = (step: () => Promise<void>): Promise<void> => {
     queue = queue.then(step, step);
@@ -165,16 +197,34 @@ export function createPairedTunnelService(params: {
         source.pairedDevices(),
         source.liveBootstrapTokens(),
       ]);
+      const nowMs = now();
+      const { bootstrapKeys } = await resolvePairedTunnelAdmission({
+        serverKey: key,
+        paired: [],
+        tokens,
+        nowMs,
+      });
+      // A key that vanished before its code expired was consumed: give it grace.
+      const nextGrace = new Map([...graceUntil].filter(([, until]) => until >= nowMs));
+      for (const [peerKey, expiresAtMs] of lastBootstrapKeys) {
+        if (!bootstrapKeys.has(peerKey) && expiresAtMs >= nowMs && !nextGrace.has(peerKey)) {
+          nextGrace.set(peerKey, nowMs + CONSUMED_SETUP_CODE_GRACE_MS);
+        }
+      }
       const { admitted, nextExpiryMs } = await resolvePairedTunnelAdmission({
         serverKey: key,
         paired,
         tokens,
-        nowMs: now(),
+        nowMs,
+        graceUntil: nextGrace,
       });
       // A stop or restart while reading leaves this result stale.
       if (runtime !== current || serverKey !== key) {
         return;
       }
+      lastBootstrapKeys = bootstrapKeys;
+      graceUntil = nextGrace;
+      retryAttempt = 0;
       seq += 1;
       current.pushMembership(seq, admitted);
       if (nextExpiryMs !== undefined) {
@@ -186,8 +236,17 @@ export function createPairedTunnelService(params: {
         expiryTimer.unref?.();
       }
     } catch (error) {
-      // Admission fails closed: the previous set stays until the next change.
-      params.log.warn(`paired-tunnel: could not refresh admitted devices: ${String(error)}`);
+      // The previous set stays (a transient read error must not drop every
+      // device) and a bounded backoff retries until a read succeeds.
+      const delay = RESYNC_RETRY_MS[Math.min(retryAttempt, RESYNC_RETRY_MS.length - 1)];
+      retryAttempt += 1;
+      params.log.warn(
+        `paired-tunnel: could not refresh admitted devices, retrying in ${delay}ms: ${String(error)}`,
+      );
+      if (runtime === current && serverKey === key && !closed) {
+        expiryTimer = setTimeout(resync, delay);
+        expiryTimer.unref?.();
+      }
     }
   };
 
@@ -206,6 +265,9 @@ export function createPairedTunnelService(params: {
     unsubscribe = undefined;
     serverKey = undefined;
     setPairedTunnelServerKey(undefined);
+    lastBootstrapKeys = new Map();
+    graceUntil = new Map();
+    retryAttempt = 0;
     generation += 1;
     const current = runtime;
     runtime = undefined;

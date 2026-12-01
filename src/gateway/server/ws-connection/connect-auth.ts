@@ -27,10 +27,7 @@ import {
   checkDeviceTokenPeer,
   openclawIdPeerKeyOf,
 } from "../../openclaw-id/device-token-binding.js";
-import {
-  checkPairedTunnelBootstrapPeer,
-  checkPairedTunnelDevicePeer,
-} from "../../paired-tunnel/peer-binding.js";
+import { bindPairedTunnelVerifiers } from "../../paired-tunnel/bound-verifiers.js";
 import { isPublicationTransportScope } from "../../publication-reader.js";
 import { withSerializedCredentialFallbackAttempt } from "../../rate-limit-attempt-serialization.js";
 import {
@@ -440,41 +437,31 @@ async function authenticateGatewayConnectCore(
         requireBootstrapToken: startupBootstrapConnect,
         rateLimiter: authRateLimiter,
         clientIp: browserRateLimitClientIp,
-        async verifyBootstrapToken(paramsLocal) {
-          // Over the paired tunnel a setup code redeems only from its derived key.
-          const tunnelPeer = await checkPairedTunnelBootstrapPeer(
-            context.handler.ingressAttribution,
-            paramsLocal.token,
-          );
-          if (!tunnelPeer.ok) {
-            return { ok: false, reason: tunnelPeer.reason };
-          }
-          return await verifyDeviceBootstrapToken(paramsLocal);
-        },
-        async verifyDeviceToken(paramsLocal) {
-          // Over the paired tunnel a device token is honoured only from its own key.
-          const tunnelPeer = checkPairedTunnelDevicePeer(
-            context.handler.ingressAttribution,
-            devicePublicKey ?? undefined,
-          );
-          if (!tunnelPeer.ok) {
-            return { ok: false, reason: tunnelPeer.reason };
-          }
-          const verified = await verifyDeviceToken({
-            ...paramsLocal,
-            requiredSharedGatewaySessionGeneration: getRequiredSharedGatewaySessionGeneration?.(),
-          });
-          if (!verified.ok) {
-            return verified;
-          }
-          // OpenClaw ID binds tunnel-issued tokens to the device key that obtained them.
-          const peer = await checkDeviceTokenPeer({
-            deviceId: paramsLocal.deviceId,
-            role: paramsLocal.role,
-            peerKey: openclawIdPeerKeyOf(context.handler.ingressAttribution),
-          });
-          return peer.ok ? verified : { ok: false, reason: peer.reason };
-        },
+        // Over the paired tunnel each credential verifies only from its own peer key.
+        ...bindPairedTunnelVerifiers(
+          context.handler.ingressAttribution,
+          devicePublicKey ?? undefined,
+          {
+            verifyBootstrapToken: verifyDeviceBootstrapToken,
+            async verifyDeviceToken(paramsLocal) {
+              const verified = await verifyDeviceToken({
+                ...paramsLocal,
+                requiredSharedGatewaySessionGeneration:
+                  getRequiredSharedGatewaySessionGeneration?.(),
+              });
+              if (!verified.ok) {
+                return verified;
+              }
+              // OpenClaw ID binds tunnel-issued tokens to the device key that obtained them.
+              const peer = await checkDeviceTokenPeer({
+                deviceId: paramsLocal.deviceId,
+                role: paramsLocal.role,
+                peerKey: openclawIdPeerKeyOf(context.handler.ingressAttribution),
+              });
+              return peer.ok ? verified : { ok: false, reason: peer.reason };
+            },
+          },
+        ),
       });
   ({ authResult, authOk, authMethod } = authDecision);
   const deviceTokenSharedGatewaySessionGeneration =

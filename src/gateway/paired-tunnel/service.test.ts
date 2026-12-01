@@ -3,6 +3,7 @@ import type { PairedDevice } from "../../infra/device-pairing.types.js";
 import { getPairedTunnelServerKey } from "./peer-binding.js";
 import { deriveBootstrapPeerKey, devicePeerKey } from "./peer-key.js";
 import {
+  CONSUMED_SETUP_CODE_GRACE_MS,
   createPairedTunnelService,
   resolvePairedTunnelAdmission,
   type PairedTunnelAdmissionSource,
@@ -170,6 +171,72 @@ describe("paired tunnel service", () => {
     h.change();
     await h.service.reconcileRuntimePolicy();
     expect(h.pushes.length).toBe(before);
+  });
+
+  it("retries with backoff after a failed read, then applies the new set", async () => {
+    vi.useFakeTimers();
+    const h = harness({ paired: [device(RAW_A)] });
+    await h.service.reconcileRuntimePolicy();
+    await h.ready();
+    const before = h.pushes.length;
+    h.state.paired = null as never;
+    h.change();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.pushes.length).toBe(before);
+    h.state.paired = [device(RAW_B)];
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.pushes.at(-1)?.admitted).toEqual([devicePeerKey(RAW_B)]);
+    await h.service.stop();
+  });
+
+  it("keeps a consumed setup code's key through the grace window only", async () => {
+    vi.useFakeTimers();
+    const h = harness({ tokens: [{ token: "qr", expiresAtMs: 600_000 }] });
+    await h.service.reconcileRuntimePolicy();
+    await h.ready();
+    const boot = await deriveBootstrapPeerKey("qr", SERVER_KEY);
+    expect(h.pushes.at(-1)?.admitted).toEqual([boot]);
+    // Consume: the code row is gone and the device is now paired.
+    h.state.tokens = [];
+    h.state.paired = [device(RAW_A)];
+    h.change();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.pushes.at(-1)?.admitted).toEqual([boot, devicePeerKey(RAW_A)].toSorted());
+    // An unrelated change inside the window must not restart the grace.
+    h.setClock(1_000 + CONSUMED_SETUP_CODE_GRACE_MS / 2);
+    h.change();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.pushes.at(-1)?.admitted).toContain(boot);
+    h.setClock(1_000 + CONSUMED_SETUP_CODE_GRACE_MS + 1);
+    await vi.advanceTimersByTimeAsync(CONSUMED_SETUP_CODE_GRACE_MS);
+    expect(h.pushes.at(-1)?.admitted).toEqual([devicePeerKey(RAW_A)]);
+    await h.service.stop();
+  });
+
+  it("gives no grace to a setup code that expired", async () => {
+    vi.useFakeTimers();
+    const h = harness({ tokens: [{ token: "qr", expiresAtMs: 2_000 }] });
+    await h.service.reconcileRuntimePolicy();
+    await h.ready();
+    h.setClock(2_001);
+    h.state.tokens = [];
+    h.change();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.pushes.at(-1)?.admitted).toEqual([]);
+    await h.service.stop();
+  });
+
+  it("revokes a device at once even while a setup code is in grace", async () => {
+    vi.useFakeTimers();
+    const h = harness({ paired: [device(RAW_A)], tokens: [{ token: "qr", expiresAtMs: 600_000 }] });
+    await h.service.reconcileRuntimePolicy();
+    await h.ready();
+    h.state.tokens = [];
+    h.state.paired = [device(RAW_A, true)];
+    h.change();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.pushes.at(-1)?.admitted).toEqual([await deriveBootstrapPeerKey("qr", SERVER_KEY)]);
+    await h.service.stop();
   });
 
   it("clears the server key, unsubscribes and stops the runtime on stop", async () => {

@@ -11,12 +11,29 @@ import {
   prepareGatewayIngressAttribution,
   PROXY_ATTRIBUTION_REQUIRED_REASON,
 } from "../ingress-attribution.js";
+import { checkPairedTunnelDevicePeer } from "../paired-tunnel/peer-binding.js";
 import {
   hasAuthorizedPluginNodeCapability,
   type PluginNodeCapabilitySurface,
 } from "../plugin-node-capability.js";
 import { withSerializedCredentialFallbackAttempt } from "../rate-limit-attempt-serialization.js";
 import type { GatewayWsClient } from "./ws-types.js";
+
+/**
+ * Over the paired tunnel a capability URL is honoured only from the tunnel key
+ * of the device whose connection issued it, like a device token.
+ */
+function capabilityHolders(
+  clients: Set<GatewayWsClient>,
+  attribution: { kind: string; peerKey?: string },
+): Iterable<GatewayWsClient> {
+  if (attribution.kind !== "paired-tunnel") {
+    return clients;
+  }
+  return [...clients].filter(
+    (client) => checkPairedTunnelDevicePeer(attribution, client.connect.device?.publicKey).ok,
+  );
+}
 
 /**
  * Authorizes plugin HTTP routes that can be reached by node-issued capabilities.
@@ -82,7 +99,11 @@ export async function authorizePluginNodeCapabilityRequest(params: {
 
     if (
       capability &&
-      hasAuthorizedPluginNodeCapability({ clients, surface: nodeCapability, capability })
+      hasAuthorizedPluginNodeCapability({
+        clients: capabilityHolders(clients, attribution),
+        surface: nodeCapability,
+        capability,
+      })
     ) {
       return { ok: true };
     }

@@ -18,7 +18,6 @@ import {
   getBoundDeviceBootstrapProfile,
   redeemDeviceBootstrapTokenProfile,
   restoreGenericDeviceBootstrapToken,
-  verifyDeviceBootstrapToken,
 } from "../infra/device-bootstrap.js";
 import {
   deriveDeviceIdFromPublicKey,
@@ -35,7 +34,6 @@ import {
   recordPairedNodeConnection,
   recordPairedNodeDisconnection,
 } from "../infra/device-pairing-node.js";
-import { verifyDeviceToken } from "../infra/device-pairing-tokens.js";
 import {
   getPairedDevice,
   requestDevicePairing,
@@ -86,6 +84,7 @@ import type {
   NodeSessionConnectParams,
   SerializedEventPayload,
 } from "./node-registry.js";
+import { bindPairedTunnelVerifiers } from "./paired-tunnel/bound-verifiers.js";
 import { broadcastRejectedNodePairing } from "./pairing-events.js";
 import { withSerializedRateLimitAttempt } from "./rate-limit-attempt-serialization.js";
 import type { GatewayBroadcastFn } from "./server-broadcast-types.js";
@@ -517,6 +516,7 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
       return;
     }
 
+    const bound = bindPairedTunnelVerifiers(readPreparedGatewayIngressAttribution(req), publicKey);
     const authDecision = await resolveConnectAuthDecision({
       state: {
         authResult: { ok: false, reason: "token_mismatch" },
@@ -539,8 +539,7 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
       scopes: [],
       rateLimiter: options.rateLimiter,
       clientIp: clientKey,
-      verifyBootstrapToken: verifyDeviceBootstrapToken,
-      verifyDeviceToken,
+      ...bound,
     });
     if (!authDecision.authOk) {
       if (authDecision.authResult.rateLimited) {
@@ -731,7 +730,7 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
       // Device lifecycle mutations run asynchronously after marking current sessions.
       // Reverify after every pairing await, then publish without another yield so a
       // concurrent revoke either fails admission or sees this registered transport.
-      const finalTokenVerification = await verifyDeviceToken({
+      const finalTokenVerification = await bound.verifyDeviceToken({
         deviceId: derivedDeviceId,
         token: issuedDeviceToken,
         role: "node",
