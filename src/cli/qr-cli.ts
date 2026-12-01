@@ -142,6 +142,7 @@ async function issueQrSetupViaGateway(
 async function issueQrSetupLocally(
   loadedRaw: OpenClawConfig,
   opts: QrCliOptions,
+  localGatewayAbsent?: true,
 ): Promise<QrSetupOutput> {
   const token = trimToUndefined(opts.token) ?? "";
   const password = trimToUndefined(opts.password) ?? "";
@@ -152,6 +153,7 @@ async function issueQrSetupLocally(
     const resolvedRemote = await resolveCommandSecretRefsViaGateway({
       config: loadedRaw,
       commandName: "qr --remote",
+      ...(localGatewayAbsent ? { localGatewayAbsent } : {}),
       targetIds: getQrRemoteCommandSecretTargetIds(),
     });
     loaded = resolvedRemote.resolvedConfig;
@@ -354,7 +356,8 @@ export function registerQrCli(program: Command) {
                 onForeignOwner: "refuse",
                 onlineAlternative:
                   "The running Gateway must issue the code: make it reachable from this CLI (gateway URL/port and credentials) and rerun.",
-                runLocal: async () => await issueQrSetupLocally(loadedRaw, opts),
+                runLocal: async ({ localGatewayAbsent }) =>
+                  await issueQrSetupLocally(loadedRaw, opts, localGatewayAbsent),
               })
             : viaGateway;
         await printQrSetup(issued, opts);
