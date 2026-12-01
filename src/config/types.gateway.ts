@@ -15,6 +15,9 @@ export type GatewayTlsConfig = NonNullable<GatewayConfigInput["tls"]>;
 /** Experimental OpenClaw ID remote access settings (Labs). */
 export type GatewayOpenClawIdConfig = NonNullable<GatewayConfigInput["openclawId"]>;
 
+/** Relay access for already-paired devices. */
+export type GatewayPairedTunnelConfig = NonNullable<GatewayConfigInput["pairedTunnel"]>;
+
 export type DiscoveryConfig = NonNullable<z.input<typeof OpenClawSchemaShape.discovery>>;
 export type MdnsDiscoveryConfig = NonNullable<DiscoveryConfig["mdns"]>;
 export type MdnsDiscoveryMode = NonNullable<MdnsDiscoveryConfig["mode"]>;
@@ -116,7 +119,6 @@ export type GatewayNodesConfig = NonNullable<GatewayConfigInput["nodes"]> & {
   allowCommands?: string[];
   /** @deprecated Doctor-only legacy input. */
   denyCommands?: string[];
-
 };
 
 /** Closed session, sandbox, agent, model, and operator-scope policy for one named team role. */

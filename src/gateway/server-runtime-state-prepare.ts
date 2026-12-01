@@ -33,6 +33,7 @@ import { isLoopbackHost } from "./net.js";
 import { createNodeReapprovalCoordinator } from "./node-reapproval-coordinator.js";
 import { createOpenClawIdService } from "./openclaw-id/service.js";
 import { GatewayOperatorAccessUnavailableError } from "./operator-access-policy.js";
+import { createPairedTunnelService } from "./paired-tunnel/service.js";
 import { createGatewayConnectionState } from "./server-connection-state.js";
 import { createGatewayControlUiRootLifecycle } from "./server-control-ui-root.js";
 import type { GatewayInstanceRuntime } from "./server-instance-runtime.types.js";
@@ -534,6 +535,13 @@ export async function prepareGatewayKernelState(params: {
     log: log.child("openclaw-id"),
   });
   void openclawIdService.loadTokenBindings();
+  // Inert until gateway.pairedTunnel is enabled; reconciled after ready like OpenClaw ID.
+  const pairedTunnelService = createPairedTunnelService({
+    getConfig: () => getRuntimeConfig().gateway?.pairedTunnel,
+    getStateDir: () => resolveStateDir(),
+    getGatewayServer: () => transportBridge.current()?.httpServer,
+    log: log.child("paired-tunnel"),
+  });
   const presencePublisher = createPresencePublisher({
     scheduler,
     broadcast: connectionState.broadcast,
@@ -606,6 +614,7 @@ export async function prepareGatewayKernelState(params: {
     nodeDesktopStreamBroker,
     hostDesktopService,
     openclawIdService,
+    pairedTunnelService,
     gatewayComputerService,
     channelLogs,
     channelRuntimeEnvs,

@@ -15,7 +15,7 @@ function isServiceUrl(value: string): boolean {
   }
 }
 
-const ServiceUrlSchema = z
+export const ServiceUrlSchema = z
   .string()
   .trim()
   .refine(isServiceUrl, "must be an https URL (http only for localhost testbeds)");
@@ -46,4 +46,16 @@ export const GatewayOpenClawIdConfigSchema = z.strictObject({
   ownerDeviceInactivityDays: z.number().int().min(1).max(3650).optional(),
   /** Days a member's browser may go unused before its claw drops it. Default: 30. */
   memberDeviceInactivityDays: z.number().int().min(1).max(3650).optional(),
+});
+
+/**
+ * Relay access for already-paired devices: a tunnel child that admits only
+ * paired device keys and live setup codes, reached through the one relay named
+ * here. Off unless `enabled` is true; while off nothing starts or connects.
+ */
+export const GatewayPairedTunnelConfigSchema = z.strictObject({
+  /** Default: false. */
+  enabled: z.boolean().optional(),
+  /** The only iroh relay in the tunnel endpoint's relay map. */
+  relayUrl: ServiceUrlSchema.optional(),
 });

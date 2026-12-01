@@ -6,7 +6,10 @@ import {
   isValidPortalIngressDomain,
   portalIngressConflictsWithOrigin,
 } from "./gateway-portal-ingress.js";
-import { GatewayOpenClawIdConfigSchema } from "./zod-schema.gateway-openclaw-id.js";
+import {
+  GatewayOpenClawIdConfigSchema,
+  GatewayPairedTunnelConfigSchema,
+} from "./zod-schema.gateway-openclaw-id.js";
 import {
   GatewayOperatorRoleDefinitionSchema,
   OperatorScopeSchema,
@@ -147,6 +150,8 @@ export const GatewayConfigSchema = z
       .optional(),
     /** Experimental OpenClaw ID remote access (Labs); inert unless enabled. */
     openclawId: GatewayOpenClawIdConfigSchema.optional(),
+    /** Relay access for paired devices; inert unless enabled. */
+    pairedTunnel: GatewayPairedTunnelConfigSchema.optional(),
     github: GatewayGitHubEndpointSchema.optional(),
     repositoryIntegration: z.string().trim().min(1).optional(),
     projects: z
@@ -644,6 +649,14 @@ export const GatewayConfigSchema = z
       .optional(),
   })
   .superRefine((gateway, ctx) => {
+    // One tunnel child per Gateway for now: each owns its own endpoint key and relay.
+    if (gateway.pairedTunnel?.enabled === true && gateway.openclawId?.enabled === true) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["pairedTunnel", "enabled"],
+        message: "Paired-device relay access cannot be enabled together with OpenClaw ID",
+      });
+    }
     const ingress = gateway.portals?.ingress;
     if (!ingress) {
       return;

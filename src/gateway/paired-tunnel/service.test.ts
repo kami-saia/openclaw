@@ -1,0 +1,199 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PairedDevice } from "../../infra/device-pairing.types.js";
+import { getPairedTunnelServerKey } from "./peer-binding.js";
+import { deriveBootstrapPeerKey, devicePeerKey } from "./peer-key.js";
+import {
+  createPairedTunnelService,
+  resolvePairedTunnelAdmission,
+  type PairedTunnelAdmissionSource,
+} from "./service.js";
+
+const SERVER_KEY = `iroh:${"ab".repeat(32)}`;
+const RAW_A = Buffer.alloc(32, 1).toString("base64url");
+const RAW_B = Buffer.alloc(32, 2).toString("base64url");
+
+function device(publicKey: string, revoked = false): PairedDevice {
+  return {
+    deviceId: publicKey,
+    publicKey,
+    createdAtMs: 0,
+    approvedAtMs: 0,
+    tokens: {
+      operator: {
+        token: "t",
+        role: "operator",
+        scopes: [],
+        createdAtMs: 0,
+        ...(revoked ? { revokedAtMs: 1 } : {}),
+      },
+    },
+  } as PairedDevice;
+}
+
+function harness(initial: {
+  paired?: PairedDevice[];
+  tokens?: { token: string; expiresAtMs: number }[];
+}) {
+  const state = { paired: initial.paired ?? [], tokens: initial.tokens ?? [] };
+  const listeners = new Set<() => void>();
+  const source: PairedTunnelAdmissionSource = {
+    pairedDevices: async () => state.paired,
+    liveBootstrapTokens: async () => state.tokens,
+    onChange: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const pushes: Array<{ seq: number; admitted: string[] }> = [];
+  const stop = vi.fn(async () => {});
+  let ready: ((msg: { endpointKey: string }) => void) | undefined;
+  let clock = 1_000;
+  let config: { enabled?: boolean; relayUrl?: string } | undefined = {
+    enabled: true,
+    relayUrl: "https://relay.example",
+  };
+  const startRuntime = vi.fn(async (p: Parameters<NonNullable<StartArg>>[0]) => {
+    ready = (msg) => p.onReady({ type: "ready", relayUrl: "", directAddrs: [], ...msg });
+    return {
+      settings: p.settings,
+      pushMembership: (seq: number, admitted: string[]) => pushes.push({ seq, admitted }),
+      stop,
+    };
+  });
+  const service = createPairedTunnelService({
+    getConfig: () => config,
+    getStateDir: () => "/state",
+    getGatewayServer: () => undefined,
+    log: { info: vi.fn(), warn: vi.fn() },
+    admissionSource: async () => source,
+    startRuntime: startRuntime as never,
+    now: () => clock,
+  });
+  return {
+    state,
+    service,
+    pushes,
+    stop,
+    startRuntime,
+    listeners,
+    setConfig: (next: typeof config) => {
+      config = next;
+    },
+    setClock: (ms: number) => {
+      clock = ms;
+    },
+    ready: async () => {
+      ready?.({ endpointKey: SERVER_KEY });
+      await vi.waitFor(() => expect(pushes.length).toBeGreaterThan(0));
+    },
+    change: () => {
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+  };
+}
+type StartArg = Parameters<typeof createPairedTunnelService>[0]["startRuntime"];
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("resolvePairedTunnelAdmission", () => {
+  it("admits paired devices with a live token and live setup codes only", async () => {
+    const result = await resolvePairedTunnelAdmission({
+      serverKey: SERVER_KEY,
+      paired: [device(RAW_A), device(RAW_B, true), device("not-a-key")],
+      tokens: [
+        { token: "live", expiresAtMs: 5_000 },
+        { token: "later", expiresAtMs: 9_000 },
+        { token: "expired", expiresAtMs: 500 },
+      ],
+      nowMs: 1_000,
+    });
+    expect(result.admitted).toEqual(
+      [
+        devicePeerKey(RAW_A),
+        await deriveBootstrapPeerKey("live", SERVER_KEY),
+        await deriveBootstrapPeerKey("later", SERVER_KEY),
+      ].toSorted(),
+    );
+    expect(result.nextExpiryMs).toBe(5_000);
+  });
+});
+
+describe("paired tunnel service", () => {
+  it("stays off without config and reports a missing relay", async () => {
+    const h = harness({});
+    h.setConfig(undefined);
+    await h.service.reconcileRuntimePolicy();
+    expect(h.service.status()).toEqual({ state: "off" });
+    h.setConfig({ enabled: true });
+    await h.service.reconcileRuntimePolicy();
+    expect(h.service.status()).toEqual({ state: "unconfigured", missing: ["relayUrl"] });
+    expect(h.startRuntime).not.toHaveBeenCalled();
+  });
+
+  it("admits nothing until ready, then resyncs on ready and on pairing changes", async () => {
+    const h = harness({ paired: [device(RAW_A)] });
+    await h.service.reconcileRuntimePolicy();
+    expect(h.startRuntime.mock.calls[0]?.[0].membership).toEqual({ seq: 0, admitted: [] });
+    expect(h.startRuntime.mock.calls[0]?.[0].settings.forwardedProto).toBe("https");
+    await h.ready();
+    expect(h.service.serverKey()).toBe(SERVER_KEY);
+    expect(getPairedTunnelServerKey()).toBe(SERVER_KEY);
+    expect(h.pushes.at(-1)).toEqual({ seq: 1, admitted: [devicePeerKey(RAW_A)] });
+
+    h.state.paired = [device(RAW_A, true)];
+    h.change();
+    await vi.waitFor(() => expect(h.pushes.at(-1)).toEqual({ seq: 2, admitted: [] }));
+  });
+
+  it("drops a setup code's key when it expires", async () => {
+    vi.useFakeTimers();
+    const h = harness({ tokens: [{ token: "qr", expiresAtMs: 2_000 }] });
+    await h.service.reconcileRuntimePolicy();
+    await h.ready();
+    expect(h.pushes.at(-1)?.admitted).toEqual([await deriveBootstrapPeerKey("qr", SERVER_KEY)]);
+    h.setClock(2_001);
+    h.state.tokens = [];
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(h.pushes.at(-1)?.admitted).toEqual([]);
+  });
+
+  it("keeps the previous set when admission cannot be read", async () => {
+    const h = harness({ paired: [device(RAW_A)] });
+    await h.service.reconcileRuntimePolicy();
+    await h.ready();
+    const before = h.pushes.length;
+    h.state.paired = null as never;
+    h.change();
+    await h.service.reconcileRuntimePolicy();
+    expect(h.pushes.length).toBe(before);
+  });
+
+  it("clears the server key, unsubscribes and stops the runtime on stop", async () => {
+    const h = harness({ paired: [device(RAW_A)] });
+    await h.service.reconcileRuntimePolicy();
+    await h.ready();
+    await h.service.stop();
+    expect(h.stop).toHaveBeenCalledTimes(1);
+    expect(h.service.serverKey()).toBeUndefined();
+    expect(getPairedTunnelServerKey()).toBeUndefined();
+    expect(h.listeners.size).toBe(0);
+    expect(h.service.status()).toEqual({ state: "off" });
+  });
+
+  it("restarts on relay change and ignores the old runtime's ready", async () => {
+    const h = harness({});
+    await h.service.reconcileRuntimePolicy();
+    const firstReady = h.startRuntime.mock.calls[0]![0].onReady;
+    h.setConfig({ enabled: true, relayUrl: "https://other.example" });
+    await h.service.reconcileRuntimePolicy();
+    expect(h.startRuntime).toHaveBeenCalledTimes(2);
+    expect(h.stop).toHaveBeenCalledTimes(1);
+    firstReady({ type: "ready", endpointKey: "iroh:stale", relayUrl: "", directAddrs: [] });
+    expect(h.service.serverKey()).toBeUndefined();
+    await h.service.stop();
+  });
+});

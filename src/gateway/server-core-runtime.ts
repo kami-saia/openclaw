@@ -105,6 +105,7 @@ export async function startGatewayCoreRuntime(input: {
     desktopSessionRegistry,
     gatewayComputerService,
     openclawIdService,
+    pairedTunnelService,
     listStartupChannelGatewayMethods,
     workerEnvironmentStartup,
     activateRuntimeSecrets,
@@ -120,6 +121,10 @@ export async function startGatewayCoreRuntime(input: {
   runtime.registerGatewayLifetimeSidecars({
     name: "openclaw-id",
     stop: () => openclawIdService.stop(),
+  });
+  runtime.registerGatewayLifetimeSidecars({
+    name: "paired-tunnel",
+    stop: () => pairedTunnelService.stop(),
   });
   const secretEgressProxy =
     cfgAtStart.secrets?.egressProxy?.enabled === true

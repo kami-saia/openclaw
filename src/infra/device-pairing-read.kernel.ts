@@ -1,4 +1,5 @@
 import { getBoundDeviceBootstrapContextFromRecords } from "./device-bootstrap.worker-kernel.js";
+import { resolveDeviceBootstrapTokenExpiresAtMs } from "./device-bootstrap.worker-types.js";
 import { prepareDevicePairingBinding } from "./device-pairing-binding.js";
 import type {
   DevicePairingBindingFact,
@@ -51,6 +52,19 @@ export function executeDevicePairingRead(
         readDeviceBootstrapTokenRecordsFromDatabase(db),
         command.input,
       ),
+    };
+  }
+  if (command.type === "devicePairing.liveBootstrapTokens") {
+    return {
+      ...common,
+      type: command.type,
+      bindings: [],
+      tokens: Object.values(readDeviceBootstrapTokenRecordsFromDatabase(db))
+        .map((record) => ({
+          token: record.token,
+          expiresAtMs: resolveDeviceBootstrapTokenExpiresAtMs(record),
+        }))
+        .filter((live) => command.nowMs <= live.expiresAtMs),
     };
   }
   if (command.type === "devicePairing.pending") {

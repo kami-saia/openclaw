@@ -195,6 +195,7 @@ const CORE_RELOAD_POLICIES: ReloadPolicy[] = [
       "models",
       "desktop.host",
       "gateway.openclawId",
+      "gateway.pairedTunnel",
       "cloudWorkers",
     ],
     kind: "hot",

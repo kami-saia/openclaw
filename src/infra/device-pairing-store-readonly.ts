@@ -159,3 +159,18 @@ export async function loadBoundDeviceBootstrapContextReadOnly(
   }
   return reply.context;
 }
+
+/**
+ * Plaintext and expiry of every unexpired bootstrap token. Only the paired-tunnel admission
+ * set reads this, to derive the one-time tunnel key each live setup code admits.
+ */
+export async function listLiveDeviceBootstrapTokensReadOnly(
+  baseDir?: string,
+): Promise<{ token: string; expiresAtMs: number }[]> {
+  const { reply } = await readPairing(
+    { type: "devicePairing.liveBootstrapTokens", nowMs: Date.now() },
+    baseDir,
+    true,
+  );
+  return reply ? reply.tokens : [];
+}

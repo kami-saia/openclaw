@@ -142,6 +142,12 @@ export const CORE_FIELD_HELP: Record<string, string> = {
     "Days an owner device may go without reaching this claw before the claw removes it from its allowlist (default: 90). Devices it approved stay.",
   "gateway.openclawId.memberDeviceInactivityDays":
     "Days a member's browser may go without reaching this claw before the claw removes it (default: 30). The member stays listed.",
+  "gateway.pairedTunnel":
+    "Relay access for devices already paired with this Gateway (for example a phone away from home). The Gateway supervises a tunnel child that accepts iroh connections only from paired device keys and from keys derived from live setup codes; requests still need a device or setup token, never a shared secret. Off by default; while off the Gateway starts no child process, opens no tunnel sockets and contacts no relay. Cannot be enabled together with OpenClaw ID.",
+  "gateway.pairedTunnel.enabled":
+    "Turns on relay access for paired devices (default: false). Changes apply without restarting the Gateway. Also needs relayUrl. Setup codes issued while it runs carry the relay URL and the tunnel endpoint key.",
+  "gateway.pairedTunnel.relayUrl":
+    "The only iroh relay in the paired tunnel's relay map (no public n0 relays, DNS or pkarr). Traffic through it stays end-to-end encrypted between the device and this Gateway.",
   "gateway.sessionControl":
     "Explicit opt-ins for session control surfaces. Authentication and saved device grants do not enable publication or active steering.",
   "gateway.sessionControl.publicationWriteEnabled":

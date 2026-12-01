@@ -9,6 +9,7 @@ export type DevicePairingReadCommand =
   | { type: "devicePairing.list"; nowMs: number; publishedRevision?: string }
   | { type: "devicePairing.lookup"; deviceId: string }
   | { type: "devicePairing.pending"; requestId: string; nowMs: number }
+  | { type: "devicePairing.liveBootstrapTokens"; nowMs: number }
   | {
       type: "devicePairing.bootstrapContext";
       input: DeviceBootstrapBoundContextInput;
@@ -36,6 +37,10 @@ export type DevicePairingReadReply = {
     }
   | { type: "devicePairing.lookup"; device: PairedDevice | null }
   | { type: "devicePairing.pending"; pending: DevicePairingPendingRequest | null }
+  | {
+      type: "devicePairing.liveBootstrapTokens";
+      tokens: { token: string; expiresAtMs: number }[];
+    }
   | { type: "devicePairing.bootstrapContext"; context: BoundDeviceBootstrapContext | null }
 );
 

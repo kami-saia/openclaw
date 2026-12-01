@@ -48,6 +48,19 @@ const setupChanges = resolveGlobalSingleton(
 export const onDevicePairSetupChange = (listener: (databasePath: string) => void) =>
   registerListener(setupChanges, listener);
 
+const pairingAdmissionChanges = resolveGlobalSingleton(
+  Symbol.for("openclaw.devicePairingAdmissionChanges"),
+  () => new Set<(databasePath: string) => void>(),
+);
+
+/**
+ * Fires after a mutation that may have changed who can connect: a committed
+ * paired-device change, or any bootstrap token issue/consume/revoke/clear/restore.
+ * Unknown outcomes fire too; listeners re-read current state rather than trust a delta.
+ */
+export const onDevicePairingAdmissionChange = (listener: (databasePath: string) => void) =>
+  registerListener(pairingAdmissionChanges, listener);
+
 // The broker owns this private channel; domain kernels supply the discriminated facts.
 function admissionFacts(value: unknown): DevicePairingAdmissionFacts[] {
   if (
@@ -122,6 +135,7 @@ export function executeDevicePairingMutation<Key extends keyof DevicePairingWork
     const mutation = publication?.beginMutation();
     let admission: SqliteWorkerOperationAdmission | undefined;
     let published = false;
+    let admissionChanged = false;
     let cacheCleanup: Promise<boolean> | undefined;
     let publishEnvironment: ReturnType<typeof reserveWorkerEnvironmentNativePublication>;
     const install = () => {
@@ -154,6 +168,7 @@ export function executeDevicePairingMutation<Key extends keyof DevicePairingWork
         // A callback can throw or read publication recursively; the commit is already installed.
         published = true;
         mutation.publish(receipt);
+        admissionChanged = true;
         if (receipt.nodeApproval) {
           options.onNodeApproved?.(receipt.nodeApproval);
         }
@@ -220,6 +235,17 @@ export function executeDevicePairingMutation<Key extends keyof DevicePairingWork
           captured.type === "bootstrap.readCompletion"
         ) {
           notifyListeners(setupChanges, context.admission.databasePath);
+        }
+        if (
+          admissionChanged ||
+          captured.type === "bootstrap.issue" ||
+          captured.type === "bootstrap.ensure" ||
+          captured.type === "bootstrap.consume" ||
+          captured.type === "bootstrap.clear" ||
+          captured.type === "bootstrap.revoke" ||
+          captured.type === "bootstrap.restore"
+        ) {
+          notifyListeners(pairingAdmissionChanges, context.admission.databasePath);
         }
       }
     }

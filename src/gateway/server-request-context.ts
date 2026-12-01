@@ -75,6 +75,7 @@ type GatewayRequestContextRuntime = Pick<
   | "workerEnvironmentService"
   | "hostDesktopService"
   | "openclawIdService"
+  | "pairedTunnelService"
   | "gatewayComputerService"
   | "githubPublicationService"
   | "validateAgentRuntimeApprovalAuthority"
@@ -565,6 +566,7 @@ export function createGatewayRequestContext(
       : {}),
     ...(runtime.hostDesktopService ? { hostDesktopService: runtime.hostDesktopService } : {}),
     ...(runtime.openclawIdService ? { openclawIdService: runtime.openclawIdService } : {}),
+    ...(runtime.pairedTunnelService ? { pairedTunnelService: runtime.pairedTunnelService } : {}),
     ...(runtime.gatewayComputerService
       ? { gatewayComputerService: runtime.gatewayComputerService }
       : {}),

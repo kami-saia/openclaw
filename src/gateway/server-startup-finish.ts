@@ -31,6 +31,7 @@ import { activateGatewayAgentDatabaseStartup } from "./server-agent-database-sta
 import type { GatewayKernelRuntime } from "./server-kernel-request-runtime.js";
 import { clearGatewayMaintenanceHandles } from "./server-maintenance-lifecycle.js";
 import { refreshConnectedNodeSurfaceCaches } from "./server-methods/nodes.read.js";
+import { reconcileRemoteAccessServices } from "./server-remote-access-reconcile.js";
 import { assertGatewayRuntimeSecurityConfig } from "./server-runtime-config.js";
 import { logGatewayReady } from "./server-startup-readiness.js";
 import { startGatewayTlsRenewal } from "./server-tls-renewal.js";
@@ -433,9 +434,7 @@ export async function finishGatewayStartup(params: {
       describeActivity: createOpenClawIdMemberActivity({ clients: () => clients }).describe,
     };
   });
-  void runtime.openclawIdService
-    .reconcileRuntimePolicy()
-    .catch((error: unknown) => log.warn(`openclaw-id: start failed: ${String(error)}`));
+  reconcileRemoteAccessServices(runtime, log, "startup");
 
   const { startManagedGatewayConfigReloader } = await import("./server-reload-managed.js");
   const assertRuntimeSecurityConfig = (cfg: OpenClawConfig, env?: NodeJS.ProcessEnv) => {
@@ -579,10 +578,8 @@ export async function finishGatewayStartup(params: {
         refreshConnectedNodeSurfaceCaches({ context: gatewayRequestContext, nodeSession });
       }
       // Preset persistence needs managed write preflight after this publication releases
-      // its secrets lock. The service's queue and stop handle own this reconciliation.
-      void runtime.openclawIdService.reconcileRuntimePolicy().catch((error: unknown) => {
-        logReload.warn(`OpenClaw ID policy reconciliation failed: ${String(error)}`);
-      });
+      // its secrets lock, so these run detached.
+      reconcileRemoteAccessServices(runtime, logReload, "reload");
       const reconciled = await Promise.allSettled([
         runtime.hostDesktopService.reconcileRuntimePolicy(),
         runtime.gatewayComputerService.reconcileRuntimePolicy(),

@@ -306,6 +306,15 @@ describe("Gateway core reload policy", () => {
   });
 });
 
+it("hot-applies paired-device relay access without restarting", () => {
+  for (const path of ["gateway.pairedTunnel.enabled", "gateway.pairedTunnel.relayUrl"]) {
+    expect(buildGatewayReloadPlan([path])).toMatchObject({
+      restartGateway: false,
+      reloadPlugins: false,
+    });
+  }
+});
+
 it("hot-applies the publication-reader opt-in without restarting", () => {
   const plan = buildGatewayReloadPlan(["gateway.sessionControl.publicationReadEnabled"]);
   expect(plan.restartGateway).toBe(false);

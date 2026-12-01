@@ -113,6 +113,7 @@ export async function prepareOpenClawStateRead(
     command.type === "devicePairing.list" ||
     command.type === "devicePairing.lookup" ||
     command.type === "devicePairing.pending" ||
+    command.type === "devicePairing.liveBootstrapTokens" ||
     command.type === "devicePairing.bootstrapContext"
   ) {
     const { executeDevicePairingRead } = await import("../infra/device-pairing-read.kernel.js");
