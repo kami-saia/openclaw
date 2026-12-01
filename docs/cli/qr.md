@@ -38,8 +38,8 @@ The printed approval commands preserve the active profile or container context.
 - `--remote`: prefer `gateway.remote.url` and remote credentials; fall back to Tailscale Serve/Funnel when the remote URL is unset. Ignores `device-pair` plugin `publicUrl`; explicit `--url` or `--public-url` still takes precedence.
 - `--url <url>`: override the gateway URL used in the payload
 - `--public-url <url>`: override the public URL used in the payload
-- `--token <token>`: override the gateway token the bootstrap flow authenticates against
-- `--password <password>`: override the gateway password the bootstrap flow authenticates against
+- `--token <token>`: gateway token; authenticates the call to a running Gateway, or the setup payload when issuing offline
+- `--password <password>`: gateway password; authenticates the call to a running Gateway, or the setup payload when issuing offline
 - `--limited`: omit administrative Gateway access from the handed-off operator token
 - `--voice-node`: issue node credentials plus only `operator.read` and `operator.talk`
 - `--setup-code-only`: print only the setup code; `--json` takes precedence and emits the JSON document instead
@@ -52,7 +52,9 @@ The printed approval commands preserve the active profile or container context.
 
 The Gateway owns the device-pairing store, so `openclaw qr` asks the running Gateway to issue the setup code (`device.pair.setupCode`, which needs `operator.admin`). `--token` and `--password` authenticate that call, and the Gateway resolves the payload URL from its own configuration plus `--url`, `--public-url`, and `--remote`.
 
-When the implicit local Gateway is not running, the CLI issues the code itself from local configuration. It never falls back for an explicit or remote Gateway target, or when the Gateway refuses the request.
+When the implicit local Gateway is not reachable, the CLI issues the code itself from local configuration, but only after taking exclusive offline ownership of the state directory. If a Gateway still holds that ownership (for example on another port, or the CLI lacks its credentials), `openclaw qr` refuses rather than writing behind it. It never falls back for an explicit or remote Gateway target, or when the Gateway refuses the request.
+
+With a running Gateway, `urlSource` reports `request.publicUrl` when `--url` or `--public-url` is passed.
 
 ## Setup code contents
 

@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
     throw new Error("gateway closed (1006): no close frame");
   }),
   canFallbackToImplicitLocalGateway: vi.fn(async () => true),
+  runWithLocalStateOwner: vi.fn(
+    async (params: { runLocal: (scope: unknown) => Promise<unknown> }) => await params.runLocal({}),
+  ),
   issueDevicePairSetupBootstrapToken: vi.fn(async () => ({
     token: "bootstrap-123",
     expiresAtMs: 123,
@@ -51,6 +54,9 @@ vi.mock("../media/qr-terminal.ts", () => ({
 vi.mock("./command-secret-gateway.js", () => ({
   resolveCommandSecretRefsViaGateway: mocks.resolveCommandSecretRefsViaGateway,
 }));
+vi.mock("./local-state-owner.js", () => ({
+  runWithLocalStateOwner: mocks.runWithLocalStateOwner,
+}));
 vi.mock("./gateway-rpc.js", () => ({
   callGatewayFromCliWithTransport: mocks.callGatewayFromCliWithTransport,
   canFallbackToImplicitLocalGateway: mocks.canFallbackToImplicitLocalGateway,
@@ -64,6 +70,7 @@ const resolveCommandSecretRefsViaGateway = mocks.resolveCommandSecretRefsViaGate
 const issueDevicePairSetupBootstrapToken = mocks.issueDevicePairSetupBootstrapToken;
 const callGatewayFromCliWithTransport = mocks.callGatewayFromCliWithTransport;
 const canFallbackToImplicitLocalGateway = mocks.canFallbackToImplicitLocalGateway;
+const runWithLocalStateOwner = mocks.runWithLocalStateOwner;
 
 const { registerQrCli } = await import("./qr-cli.js");
 
@@ -231,7 +238,7 @@ describe("registerQrCli", () => {
       expect(issueDevicePairSetupBootstrapToken).not.toHaveBeenCalled();
       expect(callGatewayFromCliWithTransport).toHaveBeenCalledExactlyOnceWith(
         "device.pair.setupCode",
-        {},
+        expect.objectContaining({ json: true }),
         { includeQr: false },
         expect.objectContaining({ scopes: ["operator.admin"], sharedStateMode: "read-only" }),
       );
@@ -259,7 +266,7 @@ describe("registerQrCli", () => {
 
       expect(callGatewayFromCliWithTransport).toHaveBeenCalledWith(
         "device.pair.setupCode",
-        {},
+        expect.objectContaining({ json: true }),
         { includeQr: false, ...expected },
         expect.anything(),
       );
@@ -275,10 +282,32 @@ describe("registerQrCli", () => {
 
       expect(callGatewayFromCliWithTransport).toHaveBeenCalledWith(
         "device.pair.setupCode",
-        { token: "override-tok" },
+        expect.objectContaining({ token: "override-tok" }),
         expect.anything(),
         expect.anything(),
       );
+    });
+
+    it("issues offline only under exclusive local state custody", async () => {
+      loadConfig.mockReturnValue(createTokenGatewayConfig());
+
+      await runQr(["--setup-code-only"]);
+
+      expect(runWithLocalStateOwner).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ method: "device.pair.setupCode", onForeignOwner: "refuse" }),
+      );
+      expect(issueDevicePairSetupBootstrapToken).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not write the pairing store when a live Gateway holds the state lock", async () => {
+      loadConfig.mockReturnValue(createTokenGatewayConfig());
+      runWithLocalStateOwner.mockRejectedValueOnce(
+        new Error("This operation requires exclusive offline state ownership"),
+      );
+
+      await expectQrExit(["--setup-code-only"]);
+
+      expect(issueDevicePairSetupBootstrapToken).not.toHaveBeenCalled();
     });
 
     it("does not fall back to a local write when the Gateway refuses", async () => {

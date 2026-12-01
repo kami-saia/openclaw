@@ -27,6 +27,7 @@ import {
   canFallbackToImplicitLocalGateway,
 } from "./gateway-rpc.js";
 import { formatDocsHelp } from "./help-format.js";
+import { runWithLocalStateOwner } from "./local-state-owner.js";
 
 type QrCliOptions = {
   json?: boolean;
@@ -99,6 +100,8 @@ async function issueQrSetupViaGateway(
         {
           ...(trimToUndefined(opts.token) ? { token: trimToUndefined(opts.token) } : {}),
           ...(trimToUndefined(opts.password) ? { password: trimToUndefined(opts.password) } : {}),
+          config,
+          json: opts.json === true || opts.setupCodeOnly === true,
         },
         {
           includeQr: false,
@@ -301,8 +304,14 @@ export function registerQrCli(program: Command) {
     )
     .option("--url <url>", "Override gateway URL used in the setup payload")
     .option("--public-url <url>", "Override gateway public URL used in the setup payload")
-    .option("--token <token>", "Override gateway token for setup payload")
-    .option("--password <password>", "Override gateway password for setup payload")
+    .option(
+      "--token <token>",
+      "Gateway token: authenticates the call to a running Gateway, or the setup payload when issuing offline",
+    )
+    .option(
+      "--password <password>",
+      "Gateway password: authenticates the call to a running Gateway, or the setup payload when issuing offline",
+    )
     .option("--limited", "Pair with limited operator access (omit operator.admin)", false)
     .option("--voice-node", "Pair a voice node with node, read, and Talk access only", false)
     .option("--setup-code-only", "Print only the setup code", false)
@@ -333,9 +342,20 @@ export function registerQrCli(program: Command) {
         if (viaGateway === null) {
           return;
         }
+        // The local path writes the pairing store, so it needs exclusive offline custody:
+        // a live Gateway the RPC could not reach (wrong port, missing CLI credentials,
+        // dropped connection) still holds the lock, and this refuses instead of writing.
         const issued =
           viaGateway === GATEWAY_UNAVAILABLE
-            ? await issueQrSetupLocally(loadedRaw, opts)
+            ? await runWithLocalStateOwner({
+                method: "device.pair.setupCode",
+                params: {},
+                target: "qr setup code",
+                onForeignOwner: "refuse",
+                onlineAlternative:
+                  "The running Gateway must issue the code: make it reachable from this CLI (gateway URL/port and credentials) and rerun.",
+                runLocal: async () => await issueQrSetupLocally(loadedRaw, opts),
+              })
             : viaGateway;
         await printQrSetup(issued, opts);
       });
