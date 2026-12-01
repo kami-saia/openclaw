@@ -189,11 +189,13 @@ async function checkHttpOperatorCredentials(
   }
   const browserOriginPolicy = resolveHttpBrowserOriginPolicy(params.req, params.cfg);
   const clientIp = ingressAttribution.rateLimit.subject.key;
+  // Paired-tunnel peers only ever authenticate with a device token bound to their key.
   const canUseDeviceTokenFallback =
     Boolean(token) &&
-    auth.mode !== "trusted-proxy" &&
-    auth.mode !== "none" &&
-    ingressAttribution.kind !== "openclaw-id-tunnel";
+    (ingressAttribution.kind === "paired-tunnel" ||
+      (auth.mode !== "trusted-proxy" &&
+        auth.mode !== "none" &&
+        ingressAttribution.kind !== "openclaw-id-tunnel"));
   const queryKey =
     params.usesQueryToken && ingressAttribution.kind === "direct-local" && auth.mode !== "none"
       ? buildRateLimitIdentityKey(
@@ -255,6 +257,7 @@ async function checkHttpOperatorCredentials(
           token,
           authGeneration,
           params.requiredDeviceScopes,
+          ingressAttribution,
         );
         if (verifiedScopes) {
           deviceScopes = verifiedScopes;

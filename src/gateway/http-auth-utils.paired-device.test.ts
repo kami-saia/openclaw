@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { ServerResponse } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
 import { approveDevicePairing } from "../infra/device-pairing-approval.js";
@@ -17,6 +18,7 @@ import {
 import { linkedClaw } from "./openclaw-id/openclaw-id.test-support.js";
 import { createOpenClawIdService } from "./openclaw-id/service.js";
 import { setOpenClawIdTunnelPrincipalResolver } from "./openclaw-id/tunnel-principal.js";
+import { devicePeerKey } from "./paired-tunnel/peer-key.js";
 import { createRemoteControlUiIngressTestContext } from "./remote-control-ui.test-support.js";
 import {
   AUTH_TOKEN,
@@ -33,11 +35,16 @@ function profileRequest(token: string, method = "PUT", headers: Record<string, s
   return { path: "/profile", method, authorization: `Bearer ${token}`, headers };
 }
 
-async function pairBrowser(scopes: string[], auth = AUTH_TOKEN, controlUi = true) {
+async function pairBrowser(
+  scopes: string[],
+  auth = AUTH_TOKEN,
+  controlUi = true,
+  publicKey = "fixture-key",
+) {
   const identity = { deviceId: "browser", role: "operator", scopes };
   const requested = await requestDevicePairing({
     ...identity,
-    publicKey: "fixture-key",
+    publicKey,
     ...(controlUi ? { clientId: "openclaw-control-ui", clientMode: "webchat" } : {}),
   });
   await approveDevicePairing(requested.request.requestId, { callerScopes: scopes });
@@ -244,5 +251,42 @@ it("authenticates remote HTTP reads only from the grant and refuses reusable cre
         req.destroy();
       }
     }
+  });
+});
+
+it("honours an HTTP device token over the paired tunnel only from its own device key", async () => {
+  await withOpenClawTestState({ label: "paired-tunnel-http-binding" }, async () => {
+    const rawKey = generateKeyPairSync("ed25519")
+      .publicKey.export({ type: "spki", format: "der" })
+      .subarray(-32)
+      .toString("base64url");
+    const token = await pairBrowser(["operator.admin"], AUTH_TOKEN, true, rawKey);
+    const ownKey = devicePeerKey(rawKey)!;
+    const otherKey = `iroh:${"ef".repeat(32)}`;
+    const statusOver = async (peerKey: string) => {
+      const req = createRequest({
+        path: "/control-ui-config.json",
+        authorization: `Bearer ${token}`,
+      });
+      markGatewayIngressTransport(req, { kind: "paired-tunnel", peerKey, clientIp: "fd69::4" });
+      const res = new ServerResponse(req);
+      try {
+        const authorized = await authorizeControlUiReadRequestOrReply({
+          req,
+          res,
+          auth: AUTH_TOKEN,
+          cfg: {},
+          getRuntimeConfig: () => ({}),
+        });
+        return authorized ? null : res.statusCode;
+      } finally {
+        res.destroy();
+        req.destroy();
+      }
+    };
+    expect(await statusOver(otherKey)).toBe(401);
+    expect(await statusOver(ownKey)).toBeNull();
+    // The same token keeps working on ordinary ingress (direct first, relay fallback).
+    expect(await ordinaryReadStatus(token)).toBeNull();
   });
 });

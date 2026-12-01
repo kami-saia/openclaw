@@ -175,3 +175,19 @@ describe("gateway ingress attribution", () => {
     }
   });
 });
+
+describe("paired-tunnel ingress", () => {
+  it("is remote, untrusted and rate-limited per peer key even over a loopback socket", () => {
+    const req = request();
+    const peerKey = `iroh:${"12".repeat(32)}`;
+    markGatewayIngressTransport(req, { kind: "paired-tunnel", peerKey, clientIp: "fd69::9" });
+    const attribution = prepareGatewayIngressAttribution({ req, trustedProxies: loopbackProxy });
+    expect(attribution).toMatchObject({
+      kind: "paired-tunnel",
+      peerKey,
+      clientIp: "fd69::9",
+      rateLimit: { subject: { key: `paired-tunnel:${peerKey}` } },
+    });
+    expect(attribution.kind).not.toBe("direct-local");
+  });
+});

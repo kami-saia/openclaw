@@ -35,7 +35,8 @@ export type GatewayIngressTransport =
   | { kind: "ordinary" }
   | { kind: "remote-forwarded"; context: RemoteControlUiIngressContext }
   | { kind: "managed-tailscale"; mode: GatewayTailscaleIngressMode }
-  | OpenClawIdTunnelIngressTransport;
+  | OpenClawIdTunnelIngressTransport
+  | PairedTunnelIngressTransport;
 
 /**
  * A request relayed by the supervised OpenClaw ID tunnel child. Only the
@@ -47,6 +48,19 @@ type OpenClawIdTunnelIngressTransport = {
   /** Authenticated device endpoint key W, `iroh:<hex>`. */
   peerKey: string;
   /** Synthetic per-device address; never loopback. */
+  clientIp: string;
+};
+
+/**
+ * A request relayed by the paired-device tunnel child. Same listener-owned
+ * provenance as OpenClaw ID, but the peer is a paired device key or a one-time
+ * setup-code key; only bootstrap and device-token auth apply to it.
+ */
+type PairedTunnelIngressTransport = {
+  kind: "paired-tunnel";
+  /** Authenticated iroh endpoint key, `iroh:<hex>`. */
+  peerKey: string;
+  /** Synthetic per-peer address; never loopback. */
   clientIp: string;
 };
 
@@ -83,6 +97,7 @@ export type GatewayIngressAttribution =
     })
   | (AttributedGatewayIngress & { kind: "tailscale-funnel" })
   | (AttributedGatewayIngress & { kind: "openclaw-id-tunnel"; peerKey: string })
+  | (AttributedGatewayIngress & { kind: "paired-tunnel"; peerKey: string })
   | {
       kind: "unattributable-proxy";
       reason: typeof PROXY_ATTRIBUTION_REQUIRED_REASON;
@@ -115,9 +130,7 @@ export function markGatewayIngressTransport(
       (existing.kind === "managed-tailscale" &&
         transport.kind === "managed-tailscale" &&
         existing.mode !== transport.mode) ||
-      (existing.kind === "openclaw-id-tunnel" &&
-        transport.kind === "openclaw-id-tunnel" &&
-        existing.peerKey !== transport.peerKey)
+      ("peerKey" in existing && "peerKey" in transport && existing.peerKey !== transport.peerKey)
     ) {
       throw new Error("Gateway ingress transport was already assigned");
     }
@@ -127,6 +140,11 @@ export function markGatewayIngressTransport(
     throw new Error("Gateway ingress policy already prepared before transport assignment");
   }
   requestTransport.set(req, Object.freeze({ ...transport }));
+}
+
+/** True for transports that carry a device-key principal on every request (no cookies). */
+export function isTunnelTransportKind(kind: string | undefined): boolean {
+  return kind === "openclaw-id-tunnel" || kind === "paired-tunnel";
 }
 
 export function readGatewayIngressTransport(
@@ -310,6 +328,19 @@ function resolveGatewayIngressAttribution(params: {
       peerKey: transport.peerKey,
       rateLimit: Object.freeze({
         subject: Object.freeze({ key: `openclaw-id:${transport.peerKey}` }),
+        resetOnSuccess: true as const,
+      }),
+    });
+  }
+
+  if (transport.kind === "paired-tunnel") {
+    // Relayed traffic is never direct loopback, whatever the socket says.
+    return Object.freeze({
+      kind: "paired-tunnel",
+      clientIp: transport.clientIp,
+      peerKey: transport.peerKey,
+      rateLimit: Object.freeze({
+        subject: Object.freeze({ key: `paired-tunnel:${transport.peerKey}` }),
         resetOnSuccess: true as const,
       }),
     });

@@ -101,8 +101,11 @@ export function createTunnelSupervisor(params: {
   tuning?: Partial<TunnelSupervisorTuning>;
   onReady?: (ready: TunnelReadyMessage) => void;
   onStatus?: (status: TunnelSupervisorStatus) => void;
+  /** Prefix for log lines; defaults to the OpenClaw ID tunnel. */
+  logPrefix?: string;
 }) {
   const tuning = { ...DEFAULT_TUNNEL_SUPERVISOR_TUNING, ...params.tuning };
+  const logPrefix = params.logPrefix ?? "openclaw-id";
   let status: TunnelSupervisorStatus = { state: "stopped" };
   let child: ChildProcess | undefined;
   let launching: Promise<void> | undefined;
@@ -191,7 +194,7 @@ export function createTunnelSupervisor(params: {
     addTimer(
       setTimeout(() => {
         if (!ready) {
-          params.log.warn("openclaw-id: tunnel child did not become ready; killing it");
+          params.log.warn(`${logPrefix}: tunnel child did not become ready; killing it`);
           proc.kill("SIGKILL");
         }
       }, tuning.readyTimeoutMs),
@@ -202,7 +205,7 @@ export function createTunnelSupervisor(params: {
           return;
         }
         if (Date.now() - lastPongAt > tuning.pingTimeoutMs) {
-          params.log.warn("openclaw-id: tunnel child stopped answering health pings; killing it");
+          params.log.warn(`${logPrefix}: tunnel child stopped answering health pings; killing it`);
           proc.kill("SIGKILL");
           return;
         }
@@ -238,7 +241,7 @@ export function createTunnelSupervisor(params: {
         if (message.rssBytes > tuning.maxRssBytes && !recycling) {
           recycling = true;
           params.log.warn(
-            `openclaw-id: tunnel child RSS ${Math.round(message.rssBytes / 1048576)} MB is over the limit; restarting it`,
+            `${logPrefix}: tunnel child RSS ${Math.round(message.rssBytes / 1048576)} MB is over the limit; restarting it`,
           );
           terminate();
         }
@@ -255,7 +258,7 @@ export function createTunnelSupervisor(params: {
     });
 
     proc.once("error", (error) => {
-      params.log.warn(`openclaw-id: tunnel child error: ${error.message}`);
+      params.log.warn(`${logPrefix}: tunnel child error: ${error.message}`);
     });
 
     proc.once("exit", (code, signal) => {
@@ -274,7 +277,7 @@ export function createTunnelSupervisor(params: {
           retryInMs: tuning.unavailableRetryMs,
         });
         params.log.warn(
-          "openclaw-id: iroh transport unavailable; remote access is off, the Gateway keeps running",
+          `${logPrefix}: iroh transport unavailable; remote access is off, the Gateway keeps running`,
         );
         retryTimer = setTimeout(() => {
           retryTimer = undefined;
@@ -288,7 +291,7 @@ export function createTunnelSupervisor(params: {
         const reason = code === TUNNEL_EXIT_KEY_MISSING ? "keys_missing" : "key_mismatch";
         setStatus({ state: "key_refused", reason });
         params.log.warn(
-          `openclaw-id: endpoint key refused (${reason}); remote access is off, the Gateway keeps running. Restore the original key file, then restart the Gateway`,
+          `${logPrefix}: endpoint key refused (${reason}); remote access is off, the Gateway keeps running. Restore the original key file, then restart the Gateway`,
         );
         return;
       }
@@ -296,7 +299,7 @@ export function createTunnelSupervisor(params: {
         wanted = false;
         setStatus({ state: "unavailable", reason: "endpoint key file is unsafe or corrupt" });
         params.log.warn(
-          "openclaw-id: endpoint key refused; fix or remove the key file (a new key re-links every device)",
+          `${logPrefix}: endpoint key refused; fix or remove the key file (a new key re-links every device)`,
         );
         return;
       }
@@ -315,7 +318,7 @@ export function createTunnelSupervisor(params: {
         failures += 1;
       }
       if (!recycling) {
-        params.log.warn(`openclaw-id: tunnel child exited (${lastExit}); restarting`);
+        params.log.warn(`${logPrefix}: tunnel child exited (${lastExit}); restarting`);
       }
       scheduleRestart(lastExit, recycling);
     });

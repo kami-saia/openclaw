@@ -17,6 +17,7 @@ import { stagedKeyPath } from "./tunnel-child/keyfile.js";
 import {
   parseTunnelToGatewayMessage,
   TUNNEL_STAGE_ARG,
+  type TunnelReadyMessage,
   type TunnelStageMessage,
 } from "./tunnel-ipc.js";
 import { createTunnelSupervisor, type TunnelSupervisorStatus } from "./tunnel-supervisor.js";
@@ -33,15 +34,34 @@ export type TunnelRuntimeSettings = {
 
 type RuntimeLogger = { info: (message: string) => void; warn: (message: string) => void };
 
+/**
+ * Which tunnel a runtime serves. Each profile owns its state subdirectory (endpoint
+ * key, ingress socket), the transport kind its requests are marked with and its
+ * log prefix, so two tunnels can run side by side with separate keys.
+ */
+export type TunnelRuntimeProfile = {
+  /** State subdirectory and socket/pipe name stem. */
+  name: string;
+  transportKind: "openclaw-id-tunnel" | "paired-tunnel";
+};
+
+export const OPENCLAW_ID_TUNNEL_PROFILE: TunnelRuntimeProfile = {
+  name: "openclaw-id",
+  transportKind: "openclaw-id-tunnel",
+};
+
 /** Where the endpoint key and ingress socket live for a state directory. */
-function resolveTunnelPaths(stateDir: string): { keyPath: string; socketPath: string } {
-  const dir = path.join(stateDir, "openclaw-id");
+function resolveTunnelPaths(
+  stateDir: string,
+  profile: TunnelRuntimeProfile = OPENCLAW_ID_TUNNEL_PROFILE,
+): { keyPath: string; socketPath: string } {
+  const dir = path.join(stateDir, profile.name);
   const socketPath = path.join(dir, "ingress.sock");
   if (process.platform === "win32") {
     const id = createHash("sha256").update(stateDir).digest("hex").slice(0, 16);
     return {
       keyPath: path.join(dir, "endpoint.key"),
-      socketPath: `\\\\.\\pipe\\openclaw-id-${id}`,
+      socketPath: `\\\\.\\pipe\\${profile.name}-${id}`,
     };
   }
   if (socketPath.length <= MAX_SOCKET_PATH) {
@@ -51,13 +71,20 @@ function resolveTunnelPaths(stateDir: string): { keyPath: string; socketPath: st
   // A long state path moves the socket under the private OpenClaw temp root, not shared /tmp.
   return {
     keyPath: path.join(dir, "endpoint.key"),
-    socketPath: path.join(resolvePreferredOpenClawTmpDir(), `openclaw-id-${id}`, "ingress.sock"),
+    socketPath: path.join(
+      resolvePreferredOpenClawTmpDir(),
+      `${profile.name}-${id}`,
+      "ingress.sock",
+    ),
   };
 }
 
 /** The tunnel child's endpoint key file (K_srv) for a state directory. */
-export function tunnelKeyPath(stateDir: string): string {
-  return resolveTunnelPaths(stateDir).keyPath;
+export function tunnelKeyPath(
+  stateDir: string,
+  profile: TunnelRuntimeProfile = OPENCLAW_ID_TUNNEL_PROFILE,
+): string {
+  return resolveTunnelPaths(stateDir, profile).keyPath;
 }
 
 const STAGE_TIMEOUT_MS = 30_000;
@@ -133,12 +160,19 @@ export async function startTunnelRuntime(params: {
   onStatus?: (status: TunnelSupervisorStatus) => void;
   /** Serves the OpenClaw ID tunnel API for admitted devices. */
   handleApi?: TunnelApiHandler;
+  /** Which tunnel this runtime serves; defaults to OpenClaw ID. */
+  profile?: TunnelRuntimeProfile;
+  /** Called with each ready report, including the child's endpoint key. */
+  onReady?: (ready: TunnelReadyMessage) => void;
 }) {
-  const { keyPath, socketPath } = resolveTunnelPaths(params.settings.stateDir);
+  const profile = params.profile ?? OPENCLAW_ID_TUNNEL_PROFILE;
+  const { keyPath, socketPath } = resolveTunnelPaths(params.settings.stateDir, profile);
   const listener = await startOpenClawIdIngressListener({
     socketPath,
     gatewayServer: params.gatewayServer,
     log: params.log,
+    transportKind: profile.transportKind,
+    logPrefix: profile.name,
     ...(params.handleApi ? { handleApi: params.handleApi } : {}),
   });
   const entry = resolveRuntimeProcessEntrypointUrl("openclawIdTunnel");
@@ -157,11 +191,13 @@ export async function startTunnelRuntime(params: {
       };
     },
     log: params.log,
+    logPrefix: profile.name,
     onStatus: params.onStatus,
     onReady: (ready) => {
       params.log.info(
-        `openclaw-id: tunnel ready (${ready.keyCreated ? "new" : "existing"} endpoint key)`,
+        `${profile.name}: tunnel ready (${ready.keyCreated ? "new" : "existing"} endpoint key)`,
       );
+      params.onReady?.(ready);
     },
   });
   supervisor.pushMembership(params.membership.seq, params.membership.admitted);

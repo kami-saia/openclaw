@@ -133,7 +133,7 @@ export function attachGatewayWsMessageHandler(params: GatewayWsMessageHandlerPar
       : undefined;
   // A tunnel device's address is synthetic: it names no host to SSH-verify or trust by range.
   const reportedClientIpSource =
-    ingressAttribution.kind === "openclaw-id-tunnel"
+    ingressAttribution.kind === "openclaw-id-tunnel" || ingressAttribution.kind === "paired-tunnel"
       ? "none"
       : resolveNodePairingClientIpSource({
           reportedClientIp,

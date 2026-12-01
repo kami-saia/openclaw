@@ -55,7 +55,7 @@ afterEach(async () => {
 
 // A stand-in for the Gateway's primary listener: records how the ingress
 // attribution owner classifies each request it receives.
-async function setup(authenticate = false) {
+async function setup(authenticate = false, transportKind?: "openclaw-id-tunnel" | "paired-tunnel") {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "ocid-ingress-"));
   const seen: Seen[] = [];
   const observe = async (req: IncomingMessage, ws = false) => {
@@ -102,6 +102,7 @@ async function setup(authenticate = false) {
     socketPath: path.join(dir, "openclaw-id", "ingress.sock"),
     gatewayServer: () => gateway,
     log,
+    ...(transportKind ? { transportKind } : {}),
   });
   return { seen, log, listener: started };
 }
@@ -212,6 +213,22 @@ describe("OpenClaw ID ingress listener", () => {
     expect(req.rawHeaders.map((name) => name.toLowerCase())).not.toContain(
       "x-openclaw-id-proxy-token",
     );
+  });
+
+  it("marks paired-tunnel profile requests with their own kind, never as loopback", async () => {
+    const { seen, listener } = await setup(false, "paired-tunnel");
+    const response = await request(listener.socketPath, {
+      "x-openclaw-id-proxy-token": listener.proxyToken,
+      "x-openclaw-id-peer-key": PEER_KEY,
+    });
+    expect(response).toEqual({ status: 200, body: "gateway" });
+    const { req, attribution } = seen[0]!;
+    expect(attribution).toMatchObject({
+      kind: "paired-tunnel",
+      peerKey: PEER_KEY,
+      rateLimit: { subject: { key: `paired-tunnel:${PEER_KEY}` } },
+    });
+    expect(isLocalDirectRequest(req)).toBe(false);
   });
 
   it("keeps headersDistinct readable after the contract headers are stripped", async () => {

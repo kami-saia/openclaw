@@ -51,6 +51,8 @@ import {
   type GatewayDelegation,
 } from "./trusted-proxy-delegation.js";
 export { resolveGatewayAuth, type ResolvedGatewayAuth } from "./auth-resolve.js";
+/** Paired-tunnel ingress has no shared auth; only bound bootstrap/device tokens admit it. */
+export const PAIRED_TUNNEL_DEVICE_AUTH_REQUIRED_REASON = "paired_tunnel_device_auth_required";
 const LEGACY_OPENCLAW_ENV_NOTE =
   " Legacy CLAWDBOT_* and MOLTBOT_* environment variables are ignored; use OPENCLAW_* names.";
 
@@ -529,6 +531,11 @@ async function authorizeGatewayConnectCore(
       ingressAttribution.peerKey,
       authSurface === "ws-control-ui",
     );
+  }
+  // Paired-tunnel peers prove a bootstrap or device token bound to their key;
+  // shared secrets, mode none, Tailscale and trusted-proxy never apply.
+  if (ingressAttribution?.kind === "paired-tunnel") {
+    return { ok: false, reason: PAIRED_TUNNEL_DEVICE_AUTH_REQUIRED_REASON };
   }
 
   if (

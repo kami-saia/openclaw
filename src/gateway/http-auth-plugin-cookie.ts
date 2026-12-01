@@ -19,6 +19,7 @@ import {
 import {
   getRemoteControlUiIngressContext,
   assertRemoteControlUiIngressCurrent,
+  isTunnelTransportKind,
   readGatewayIngressTransport,
 } from "./ingress-attribution.js";
 import { normalizeOperatorScopeList } from "./operator-scopes.js";
@@ -41,7 +42,7 @@ function readControlUiPluginCookieRequest(
   assertRemoteControlUiIngressCurrent(ingress);
   // Tunnel requests already have a device principal. Cookie handoffs must not
   // replace its current membership/role with a previously signed browser grant.
-  if (readGatewayIngressTransport(req)?.kind === "openclaw-id-tunnel") {
+  if (isTunnelTransportKind(readGatewayIngressTransport(req)?.kind)) {
     return null;
   }
   // WebSocket upgrades bypass this HTTP-only handoff and use

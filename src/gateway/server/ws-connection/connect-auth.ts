@@ -27,6 +27,10 @@ import {
   checkDeviceTokenPeer,
   openclawIdPeerKeyOf,
 } from "../../openclaw-id/device-token-binding.js";
+import {
+  checkPairedTunnelBootstrapPeer,
+  checkPairedTunnelDevicePeer,
+} from "../../paired-tunnel/peer-binding.js";
 import { isPublicationTransportScope } from "../../publication-reader.js";
 import { withSerializedCredentialFallbackAttempt } from "../../rate-limit-attempt-serialization.js";
 import {
@@ -436,8 +440,26 @@ async function authenticateGatewayConnectCore(
         requireBootstrapToken: startupBootstrapConnect,
         rateLimiter: authRateLimiter,
         clientIp: browserRateLimitClientIp,
-        verifyBootstrapToken: verifyDeviceBootstrapToken,
+        async verifyBootstrapToken(paramsLocal) {
+          // Over the paired tunnel a setup code redeems only from its derived key.
+          const tunnelPeer = await checkPairedTunnelBootstrapPeer(
+            context.handler.ingressAttribution,
+            paramsLocal.token,
+          );
+          if (!tunnelPeer.ok) {
+            return { ok: false, reason: tunnelPeer.reason };
+          }
+          return await verifyDeviceBootstrapToken(paramsLocal);
+        },
         async verifyDeviceToken(paramsLocal) {
+          // Over the paired tunnel a device token is honoured only from its own key.
+          const tunnelPeer = checkPairedTunnelDevicePeer(
+            context.handler.ingressAttribution,
+            devicePublicKey ?? undefined,
+          );
+          if (!tunnelPeer.ok) {
+            return { ok: false, reason: tunnelPeer.reason };
+          }
           const verified = await verifyDeviceToken({
             ...paramsLocal,
             requiredSharedGatewaySessionGeneration: getRequiredSharedGatewaySessionGeneration?.(),

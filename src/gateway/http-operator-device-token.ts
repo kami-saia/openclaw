@@ -5,6 +5,7 @@ import { listDevicePairing } from "../infra/device-pairing.js";
 import { verifyPairingToken } from "../infra/pairing-token.js";
 import { operatorScopeSatisfied } from "../shared/operator-scope-compat.js";
 import { checkDeviceTokenPeer } from "./openclaw-id/device-token-binding.js";
+import { checkPairedTunnelDevicePeer } from "./paired-tunnel/peer-binding.js";
 
 const CONTROL_UI_OPERATOR_READ_SCOPE = "operator.read";
 const CONTROL_UI_OPERATOR_ROLE = "operator";
@@ -12,12 +13,14 @@ const CONTROL_UI_OPERATOR_ROLE = "operator";
 /**
  * Returns the scopes of the paired device whose Control UI operator token matches
  * `token`, or null when none matches, verification fails or the token is bound
- * to an OpenClaw ID tunnel peer.
+ * to an OpenClaw ID tunnel peer. Over the paired tunnel the token must belong to
+ * the device whose key carried the request.
  */
 export async function verifyHttpOperatorDeviceToken(
   token: string,
   requiredSharedGatewaySessionGeneration: string | undefined,
   requiredScopes: readonly string[] = [],
+  ingress?: { kind: string; peerKey?: string },
 ): Promise<string[] | null> {
   const pairing = await listDevicePairing();
   for (const device of pairing.paired) {
@@ -44,7 +47,8 @@ export async function verifyHttpOperatorDeviceToken(
     // HTTP fallback is ordinary ingress only; tunnel-bound tokens cannot escape their peer.
     const identity = { deviceId: device.deviceId, role: CONTROL_UI_OPERATOR_ROLE };
     const peer = await checkDeviceTokenPeer({ ...identity, peerKey: undefined });
-    return verified.ok && peer.ok ? [...operatorToken.scopes] : null;
+    const tunnelPeer = checkPairedTunnelDevicePeer(ingress, device.publicKey);
+    return verified.ok && peer.ok && tunnelPeer.ok ? [...operatorToken.scopes] : null;
   }
   return null;
 }

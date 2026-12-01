@@ -985,3 +985,40 @@ it("allows owner ingress with definitions alone but refuses it with a named-role
   cfg.gateway!.roles!.default = "guest";
   expect(gatewayIngressPrincipalAuthError(auth, cfg, principal)).toContain("gateway.roles");
 });
+
+// The paired tunnel admits device credentials only; ambient and shared auth never apply.
+it.each<[string, Parameters<typeof authorizeHttpGatewayConnect>[0]["auth"]]>([
+  ["shared token", { mode: "token", token: "secret", allowTailscale: true }],
+  ["shared password", { mode: "password", password: "secret", allowTailscale: true }],
+  ["mode none", { mode: "none", allowTailscale: true }],
+])("refuses %s over the paired tunnel", async (_name, auth) => {
+  const req = request({ host: "gateway.local" });
+  markGatewayIngressTransport(req, {
+    kind: "paired-tunnel",
+    peerKey: `iroh:${"ab".repeat(32)}`,
+    clientIp: "fd69::2",
+  });
+  await expect(
+    authorizeHttpGatewayConnect({
+      auth,
+      connectAuth: { token: "secret", password: "secret" },
+      req,
+    }),
+  ).resolves.toMatchObject({ ok: false, reason: "paired_tunnel_device_auth_required" });
+  await expect(
+    authorizeWsControlUiGatewayConnect({ auth, connectAuth: { token: "secret" }, req }),
+  ).resolves.toMatchObject({ ok: false, reason: "paired_tunnel_device_auth_required" });
+});
+
+it("ignores Tailscale identity headers over the paired tunnel", async () => {
+  const req = createTailscaleForwardedReq(false);
+  markGatewayIngressTransport(req, {
+    kind: "paired-tunnel",
+    peerKey: `iroh:${"cd".repeat(32)}`,
+    clientIp: "fd69::3",
+  });
+  await expect(authorizeAvatar(req)).resolves.toMatchObject({
+    ok: false,
+    reason: "paired_tunnel_device_auth_required",
+  });
+});

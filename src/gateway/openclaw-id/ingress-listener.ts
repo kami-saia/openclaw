@@ -46,7 +46,13 @@ export async function startOpenClawIdIngressListener(params: {
   gatewayServer: () => HttpServer | undefined;
   log: IngressLogger;
   handleApi?: TunnelApiHandler;
+  /** Transport kind requests are marked with; defaults to the OpenClaw ID tunnel. */
+  transportKind?: "openclaw-id-tunnel" | "paired-tunnel";
+  /** Prefix for log lines; defaults to the OpenClaw ID tunnel. */
+  logPrefix?: string;
 }): Promise<OpenClawIdIngressListener> {
+  const transportKind = params.transportKind ?? "openclaw-id-tunnel";
+  const logPrefix = params.logPrefix ?? "openclaw-id";
   const proxyToken = randomBytes(32).toString("base64url");
   const expected = Buffer.from(proxyToken);
 
@@ -61,12 +67,12 @@ export async function startOpenClawIdIngressListener(params: {
       !timingSafeEqual(Buffer.from(token), expected) ||
       !isIrohEndpointKey(peerKey)
     ) {
-      params.log.warn("openclaw-id: refused an ingress request without a valid proxy token");
+      params.log.warn(`${logPrefix}: refused an ingress request without a valid proxy token`);
       return undefined;
     }
     stripContractHeaders(req);
     markGatewayIngressTransport(req, {
-      kind: "openclaw-id-tunnel",
+      kind: transportKind,
       peerKey,
       clientIp: await syntheticPeerAddress(peerKey),
     });
@@ -79,7 +85,7 @@ export async function startOpenClawIdIngressListener(params: {
       const ok = peerKey !== undefined;
       if (ok && params.handleApi && isTunnelApiRequest(req)) {
         params.handleApi(req, res, peerKey).catch((error: unknown) => {
-          params.log.warn(`openclaw-id: tunnel API request failed: ${String(error)}`);
+          params.log.warn(`${logPrefix}: tunnel API request failed: ${String(error)}`);
           if (!res.headersSent) {
             res.writeHead(500, { connection: "close" });
           }

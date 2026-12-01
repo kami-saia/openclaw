@@ -18,6 +18,7 @@ import type { ControlUiPluginTabAuthGrant } from "./control-ui-plugin-tabs.js";
 import {
   getRemoteControlUiIngressContext,
   assertRemoteControlUiIngressCurrent,
+  isTunnelTransportKind,
   readGatewayIngressTransport,
 } from "./ingress-attribution.js";
 import { isLocalDirectRequest, isLoopbackHost, resolveHostName } from "./net.js";
@@ -211,10 +212,7 @@ export function setControlUiPluginAuthCookie(
   );
   // Tunnel requests authenticate every request by device key and never accept these
   // cookies; issuing one would hand a relayed device a credential for ordinary ingress.
-  if (
-    params.request &&
-    readGatewayIngressTransport(params.request)?.kind === "openclaw-id-tunnel"
-  ) {
+  if (params.request && isTunnelTransportKind(readGatewayIngressTransport(params.request)?.kind)) {
     return [...grants];
   }
   const issuedGrants: ControlUiPluginTabAuthGrant[] = [];
