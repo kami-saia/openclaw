@@ -24,7 +24,7 @@ iroh-relay access.http
         -> second host 127.0.0.1:18798 (access-only listener)
 ```
 
-The router uses Python 3.11+ standard-library `asyncio` and `tomllib`; Ubuntu's Python 3.12 needs no pip packages, Node runtime, or OpenClaw checkout on the relay VM. Deploy only the router, TOML configuration, and systemd unit from `scripts/paired-tunnel-relay/`. This belongs in deployment tooling rather than the Gateway runtime: it runs next to iroh, while `src/gateway/paired-tunnel/service.ts` remains the admission-state owner. No new Gateway configuration or bearer credential is required; SSH authenticates each dedicated callback forward.
+The router uses Python 3.11+ standard-library `asyncio` and `tomllib`; Ubuntu's Python 3.12 needs no pip packages, Node runtime, or OpenClaw checkout on the relay VM. Deploy only the router, TOML configuration, and systemd unit from `scripts/paired-tunnel-relay/`. This belongs in deployment tooling rather than the Gateway runtime: it runs next to iroh, while `src/gateway/paired-tunnel/service.ts` remains the admission-state owner. No bearer credential is required: SSH authenticates each dedicated callback forward, or, for Gateways without SSH egress, the relay access bridge pins each Gateway's endpoint key (`gateway.pairedTunnel.relayAccessBridge`).
 
 The iroh-relay 1.4.1 `HttpAccess` implementation sends one endpoint ID, not a destination Gateway, to one configured URL. Its `SharedTokenAccess` alternative checks a static client bearer instead of pairing state. OpenClaw's existing remote-access architecture in [experimental features](/concepts/experimental-features#openclaw-id-remote-access) already separates relay transport from Gateway authentication; this router uses that existing HTTP seam rather than introducing a second admission registry.
 
@@ -151,7 +151,62 @@ sudo systemctl reload ssh.service
 
 Stop if either effective result differs from the intended restrictions; earlier matching settings can take precedence. Existing SSH transports can retain old permissions: after validation, reconnect both forwarding services so the restrictions actually apply. Confirm admin login still works, each account can bind only its assigned loopback port, and shell sessions and local forwards are denied. A failed `-L` channel is the relevant denial, not merely SSH starting with a local socket.
 
+## Gateways without SSH: relay access bridge
+
+A Gateway on a network that allows only outbound HTTPS (corporate devbox, no SSH egress) cannot hold a reverse forward. Run `crates/openclaw-relay-bridge` on the relay VM instead; the Gateway's tunnel child dials it through the relay itself:
+
+```text
+iroh-relay access.http -> 127.0.0.1:18800 (router)
+  -> 127.0.0.1:18801 (bridge, tenant port)
+     -> iroh connection over the relay, ALPN openclaw/relay-access/1
+        -> second Gateway tunnel child (answers from its admitted set)
+```
+
+The bridge is relay-only (no direct IP paths) and accepts exactly one Gateway per tenant: the endpoint id pinned in its TOML. Any other peer is closed with `not pinned` before touching tenant state, and a reconnect from the pinned Gateway replaces the old connection. Each check is one bi-stream (32-byte id in, one answer byte out) capped at 800 ms; no connection, an error, or a timeout answers deny. On loopback it serves the router's existing HTTP contract, so `router.py` and its TOML don't change: point the tenant's port at the bridge.
+
+The bridge needs the relay itself to admit the Gateway's endpoint and the bridge's own id; the bridge admits both (pinned ids and itself) on its tenant port, so the union router lets them in.
+
+Build on a machine with Rust (not on the relay VM), matching the VM's glibc, and copy only the binary:
+
+```sh
+cargo build --release --manifest-path crates/openclaw-relay-bridge/Cargo.toml
+sudo install -m 0755 target/release/openclaw-relay-bridge /usr/local/bin/
+sudo install -m 0644 crates/openclaw-relay-bridge/openclaw-relay-bridge.service /etc/systemd/system/
+```
+
+`/etc/openclaw-relay-bridge.toml` (see `openclaw-relay-bridge.example.toml`):
+
+```toml
+key_path = "/var/lib/openclaw-relay-bridge/key"
+relay_url = "https://relay.example.com/"
+
+[[tenants]]
+name = "second"
+gateway_id = "iroh:<64 hex from the second Gateway>"
+port = 18801
+```
+
+```sh
+openclaw-relay-bridge --config /etc/openclaw-relay-bridge.toml --check
+sudo systemctl daemon-reload && sudo systemctl enable --now openclaw-relay-bridge
+sudo journalctl -u openclaw-relay-bridge -n 5 -o cat   # first line: the bridge id
+```
+
+The unit runs under `DynamicUser` with `StateDirectory`; the key is created mode 0600 on first start and `ExecStartPre` prints the bridge id (`--print-id`). Give the Gateway operator the relay URL and that id. Until the real Gateway id exists, pin a placeholder whose secret you destroyed; the tenant stays fail-closed. Changing a pin needs `systemctl restart openclaw-relay-bridge`.
+
+On the second Gateway:
+
+```sh
+openclaw config set gateway.pairedTunnel.relayUrl 'https://relay.example.com'
+openclaw config set gateway.pairedTunnel.relayAccessBridge 'iroh:<bridge id>'
+openclaw config set gateway.pairedTunnel.enabled true
+```
+
+Its tunnel id is the public half of `<state dir>/paired-tunnel/endpoint.key` (32 raw ed25519 seed bytes, created on first tunnel start); the setup code's `relay.pk` carries the same value. The log shows `relay access bridge connected: bridge=<fingerprint>` once pinned. Don't create an SSH account or forward for a bridge tenant.
+
 ## Prepare the second Gateway
+
+This section is the SSH-forward path. For a Gateway with only outbound HTTPS, use the relay access bridge above instead.
 
 On the second Gateway host, use its existing trusted fork checkout and standard pull/build workflow. Review the intended revision, preserve local work, install/build using that checkout's documented process, and deploy with its normal Gateway lifecycle. Do not clone or build OpenClaw on the low-memory relay VM. Check the actual served build, not just build success.
 
