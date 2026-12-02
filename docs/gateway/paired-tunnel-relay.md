@@ -89,21 +89,21 @@ Also back up any existing router config, unit, script, and affected accounts' `a
 
 ## Isolate each Gateway's SSH forward
 
-Do this **before** admitting a second operator. Give each Gateway a dedicated Unix account and its own SSH key: for example `relay-personal` owns port `18799`, and `relay-corpo` owns port `18801`. Do not reuse the personal key or grant either account sudo, a shell, or access to the other's keys.
+Do this **before** admitting a second operator. Give each Gateway a dedicated Unix account and its own SSH key: for example `relay-personal` owns port `18799`, and `relay-second` owns port `18801`. Do not reuse the personal key or grant either account sudo, a shell, or access to the other's keys.
 
 For new accounts on Ubuntu, the relay administrator can create password-disabled, non-login users, then install the public keys received from their respective operators:
 
 ```sh
 sudo adduser --disabled-password --gecos '' --shell /usr/sbin/nologin relay-personal
-sudo adduser --disabled-password --gecos '' --shell /usr/sbin/nologin relay-corpo
+sudo adduser --disabled-password --gecos '' --shell /usr/sbin/nologin relay-second
 sudo install -d -m 0700 -o relay-personal -g relay-personal /home/relay-personal/.ssh
-sudo install -d -m 0700 -o relay-corpo -g relay-corpo /home/relay-corpo/.ssh
+sudo install -d -m 0700 -o relay-second -g relay-second /home/relay-second/.ssh
 ```
 
 If accounts already exist, inspect them rather than running creation commands again. Install each account's own `authorized_keys` with owner matching the account and mode `0600`. The second account's line is:
 
 ```text
-restrict,port-forwarding,permitlisten="127.0.0.1:18801" ssh-ed25519 <second-gateway-public-key> relay-corpo
+restrict,port-forwarding,permitlisten="127.0.0.1:18801" ssh-ed25519 <second-gateway-public-key> relay-second
 ```
 
 The personal account uses the same restrictions with `18799` and its own public key. `restrict` alone disables forwarding: **retain `port-forwarding`** to re-enable it, then constrain remote listeners using `permitlisten` and sshd. Never install a private key on the VM.
@@ -122,7 +122,7 @@ Match User relay-personal
     PasswordAuthentication no
     KbdInteractiveAuthentication no
 
-Match User relay-corpo
+Match User relay-second
     AllowTcpForwarding remote
     GatewayPorts no
     PermitListen 127.0.0.1:18801
@@ -144,7 +144,7 @@ Validate both syntax and **effective** settings before reloading. Use the actual
 sudo /usr/sbin/sshd -t
 sudo /usr/sbin/sshd -T -C user=relay-personal,host=personal.example.com,addr=192.0.2.10 \
   | grep -E '^(allowtcpforwarding|gatewayports|permitlisten|maxsessions|allowagentforwarding|x11forwarding|permittunnel|passwordauthentication|kbdinteractiveauthentication) '
-sudo /usr/sbin/sshd -T -C user=relay-corpo,host=corpo.example.com,addr=192.0.2.20 \
+sudo /usr/sbin/sshd -T -C user=relay-second,host=second.example.com,addr=192.0.2.20 \
   | grep -E '^(allowtcpforwarding|gatewayports|permitlisten|maxsessions|allowagentforwarding|x11forwarding|permittunnel|passwordauthentication|kbdinteractiveauthentication) '
 sudo systemctl reload ssh.service
 ```
@@ -153,7 +153,7 @@ Stop if either effective result differs from the intended restrictions; earlier 
 
 ## Prepare the second Gateway
 
-On the second development box (Corpo), use its existing trusted fork checkout and standard pull/build workflow. Review the intended revision, preserve local work, install/build using that checkout's documented process, and deploy with its normal Gateway lifecycle. Do not clone or build OpenClaw on the low-memory relay VM. Check the actual served build, not just build success.
+On the second Gateway host, use its existing trusted fork checkout and standard pull/build workflow. Review the intended revision, preserve local work, install/build using that checkout's documented process, and deploy with its normal Gateway lifecycle. Do not clone or build OpenClaw on the low-memory relay VM. Check the actual served build, not just build success.
 
 On deployment day, configure the second Gateway from its checkout using the CLI:
 
@@ -169,7 +169,7 @@ Generate the second box's own ed25519 key **locally**, choosing a new filename a
 
 ```sh
 install -d -m 0700 ~/.ssh
-ssh-keygen -t ed25519 -f ~/.ssh/paired-relay-corpo -C relay-corpo
+ssh-keygen -t ed25519 -f ~/.ssh/paired-relay-second -C relay-second
 ```
 
 Choose key handling suitable for unattended service startup; an encrypted key requires an available agent. Send only the `.pub` file to the relay administrator for the restricted entry above. Verify the relay host key through a trusted channel, and populate `known_hosts` interactively before starting the service; do not disable host-key checking.
@@ -183,7 +183,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=/usr/bin/ssh -NT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -i /home/gateway-user/.ssh/paired-relay-corpo -R127.0.0.1:18801:127.0.0.1:18798 relay-corpo@relay.example.com
+ExecStart=/usr/bin/ssh -NT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -i /home/gateway-user/.ssh/paired-relay-second -R127.0.0.1:18801:127.0.0.1:18798 relay-second@relay.example.com
 Restart=always
 RestartSec=5
 
@@ -223,7 +223,7 @@ name = "personal"
 port = 18799
 
 [[gateways]]
-name = "corpo"
+name = "second"
 port = 18801
 ```
 
@@ -252,20 +252,20 @@ Run checks **on the VM**. Obtain real endpoint IDs from the respective Gateway/d
 
 ```sh
 PERSONAL_ENDPOINT_ID='<personal-only-endpoint-hex>'
-CORPO_ENDPOINT_ID='<corpo-only-endpoint-hex>'
+SECOND_ENDPOINT_ID='<second-only-endpoint-hex>'
 UNKNOWN_ENDPOINT_ID='<unadmitted-endpoint-hex>'
 ACCESS_PATH=/__openclaw__/paired-tunnel/relay-access
 
 curl -i --max-time 3 -X POST -H "x-iroh-endpoint-id: $PERSONAL_ENDPOINT_ID" "http://127.0.0.1:18799$ACCESS_PATH"
-curl -i --max-time 3 -X POST -H "x-iroh-endpoint-id: $CORPO_ENDPOINT_ID" "http://127.0.0.1:18801$ACCESS_PATH"
+curl -i --max-time 3 -X POST -H "x-iroh-endpoint-id: $SECOND_ENDPOINT_ID" "http://127.0.0.1:18801$ACCESS_PATH"
 curl -i --max-time 3 -X POST -H "x-iroh-endpoint-id: $PERSONAL_ENDPOINT_ID" "http://127.0.0.1:18800$ACCESS_PATH"
-curl -i --max-time 3 -X POST -H "x-iroh-endpoint-id: $CORPO_ENDPOINT_ID" "http://127.0.0.1:18800$ACCESS_PATH"
+curl -i --max-time 3 -X POST -H "x-iroh-endpoint-id: $SECOND_ENDPOINT_ID" "http://127.0.0.1:18800$ACCESS_PATH"
 curl -i --max-time 3 -X POST -H "x-iroh-endpoint-id: $UNKNOWN_ENDPOINT_ID" "http://127.0.0.1:18800$ACCESS_PATH"
 # Cross-check against the wrong Gateway, not the union router:
-curl -i --max-time 3 -X POST -H "x-iroh-endpoint-id: $CORPO_ENDPOINT_ID" "http://127.0.0.1:18799$ACCESS_PATH"
+curl -i --max-time 3 -X POST -H "x-iroh-endpoint-id: $SECOND_ENDPOINT_ID" "http://127.0.0.1:18799$ACCESS_PATH"
 ```
 
-Expect `200 true` for each owner's direct check and both union checks; `403 false` for unknown and the wrong-Gateway direct check. A stopped Gateway's direct route may instead be unavailable or return `404`. Pause only the personal forwarding service and repeat the corpo union check: it must still allow within the configured deadline. Restore the personal forward and confirm recovery. Test router rejection on malformed input and bounded failure when neither backend answers, using the supplied router tests for overload/resource-bound coverage.
+Expect `200 true` for each owner's direct check and both union checks; `403 false` for unknown and the wrong-Gateway direct check. A stopped Gateway's direct route may instead be unavailable or return `404`. Pause only the personal forwarding service and repeat the second union check: it must still allow within the configured deadline. Restore the personal forward and confirm recovery. Test router rejection on malformed input and bounded failure when neither backend answers, using the supplied router tests for overload/resource-bound coverage.
 
 ## Migrate iroh without replacing TLS or limits
 
