@@ -64,6 +64,11 @@ export class IngressServer {
     }
   }
 
+  /** Whether the latest membership push lists `peerKey` (`iroh:<hex>`). */
+  isAdmitted(peerKey: string): boolean {
+    return !this.stopping && this.admitted.has(peerKey);
+  }
+
   /** Live connections across all peers. */
   connectionCount(): number {
     let count = 0;

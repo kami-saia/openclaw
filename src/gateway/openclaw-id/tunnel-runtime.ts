@@ -30,6 +30,8 @@ export type TunnelRuntimeSettings = {
   stateDir: string;
   relayUrl: string;
   forwardedProto: "http" | "https";
+  /** Relay access bridge endpoint id (bare hex) the child dials, when configured. */
+  relayAccessBridge?: string;
 };
 
 type RuntimeLogger = { info: (message: string) => void; warn: (message: string) => void };
@@ -188,6 +190,9 @@ export async function startTunnelRuntime(params: {
         ...(expectedEndpointKey ? { expectedEndpointKey } : {}),
         ingress: { socketPath: listener.socketPath, proxyToken: listener.proxyToken },
         forwardedProto: params.settings.forwardedProto,
+        ...(params.settings.relayAccessBridge
+          ? { relayAccessBridge: params.settings.relayAccessBridge }
+          : {}),
       };
     },
     log: params.log,

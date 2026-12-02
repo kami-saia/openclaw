@@ -14,6 +14,7 @@ import {
   type TunnelStartMessage,
   type TunnelToGatewayMessage,
 } from "../tunnel-ipc.js";
+import { RelayAccessBridgeClient } from "./access-bridge.js";
 import { loadIrohBinding, type IrohBinding, type IrohEndpoint } from "./addon.js";
 import {
   ed25519PublicKeyHex,
@@ -35,7 +36,12 @@ function send(message: TunnelToGatewayMessage): void {
 }
 
 // What this child owns. stop() closes it so Node exits on its own.
-const owned: { endpoint?: IrohEndpoint; server?: IngressServer; stopping: boolean } = {
+const owned: {
+  endpoint?: IrohEndpoint;
+  server?: IngressServer;
+  bridge?: RelayAccessBridgeClient;
+  stopping: boolean;
+} = {
   stopping: false,
 };
 
@@ -48,6 +54,7 @@ async function stop(code: number): Promise<void> {
   }
   owned.stopping = true;
   process.exitCode = code;
+  owned.bridge?.stop();
   try {
     await (owned.server ? owned.server.shutdown() : owned.endpoint?.close());
   } finally {
@@ -152,6 +159,18 @@ async function serve(
   process.on("SIGTERM", () => void stop(0));
   process.on("SIGINT", () => void stop(0));
   const endpointId = endpoint.id();
+  if (start.relayAccessBridge) {
+    const ownKey = `iroh:${endpointId}`;
+    owned.bridge = new RelayAccessBridgeClient({
+      endpoint,
+      bridgeId: start.relayAccessBridge,
+      relayUrl: start.relayUrl,
+      // Same answer as the Gateway's relay access check: its own key or an admitted one.
+      isAdmitted: (peerKey) => peerKey === ownKey || server.isAdmitted(peerKey),
+      log,
+    });
+    void owned.bridge.run();
+  }
   log(`iroh tunnel up: server=${logFingerprint(endpointId)} key=${created ? "created" : "loaded"}`);
   send({
     type: "ready",

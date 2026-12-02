@@ -24,6 +24,7 @@ export type IrohSendStream = {
 export type IrohConnection = {
   remoteId(): string;
   acceptBi(): Promise<{ send: IrohSendStream; recv: IrohRecvStream }>;
+  openBi(): Promise<{ send: IrohSendStream; recv: IrohRecvStream }>;
   setMaxConcurrentBiStreams(n: number): void;
   close(code: number, reason: string): void;
   closed(): Promise<{ code?: number; reason: string; kind: string }>;
@@ -49,6 +50,12 @@ export type IrohEndpoint = {
   boundSockets(): string[];
   watchHomeRelay(): Promise<IrohHomeRelayWatcher>;
   accept(): Promise<IrohConnection | null>;
+  /** Dials `endpointId` (hex) on `alpn` through the relay and/or direct addresses. */
+  connect(
+    endpointId: string,
+    alpn: Uint8Array,
+    opts?: { relayUrl?: string; directAddrs?: string[] },
+  ): Promise<IrohConnection>;
   close(): Promise<void>;
 };
 

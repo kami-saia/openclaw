@@ -150,6 +150,8 @@ export const CORE_FIELD_HELP: Record<string, string> = {
     "The only iroh relay in the paired tunnel's relay map (no public n0 relays, DNS or pkarr). Traffic through it stays end-to-end encrypted between the device and this Gateway.",
   "gateway.pairedTunnel.relayAccessPort":
     "Optional loopback port (127.0.0.1) that serves only the relay access check, for a self-hosted iroh-relay on another host reached through a port forward. Forward the relay's access.http URL here instead of the main Gateway port, so the relay host gets no path to anything else. Listens only while relay access is on; changes apply without restarting the Gateway.",
+  "gateway.pairedTunnel.relayAccessBridge":
+    "Optional endpoint id (iroh:<64 hex>) of a relay access bridge running next to a self-hosted iroh-relay. The tunnel child dials the bridge through the relay over outbound HTTPS only and answers its access checks from the same admitted set, so the relay host needs no SSH or port forward into this machine. The bridge must pin this Gateway's tunnel endpoint key. Changes restart the tunnel child.",
   "gateway.sessionControl":
     "Explicit opt-ins for session control surfaces. Authentication and saved device grants do not enable publication or active steering.",
   "gateway.sessionControl.publicationWriteEnabled":

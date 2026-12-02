@@ -46,6 +46,11 @@ export type TunnelStartMessage = {
   ingress: { socketPath: string; proxyToken: string };
   /** X-Forwarded-Proto the child reports to the Gateway. */
   forwardedProto: "http" | "https";
+  /**
+   * Relay access bridge endpoint id (bare hex). The child dials it through the relay and
+   * answers its access checks from the admitted set.
+   */
+  relayAccessBridge?: string;
 };
 
 /** The admitted peer keys (`iroh:<hex>`). Replaces the previous set; nothing is admitted before the first one. */

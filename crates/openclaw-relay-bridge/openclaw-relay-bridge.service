@@ -1,0 +1,35 @@
+[Unit]
+Description=OpenClaw relay access bridge (gateways that reach the relay over 443 only)
+After=network-online.target iroh-relay.service
+Wants=network-online.target
+
+[Service]
+# --print-id creates the key on first start (0600, never overwritten) and logs the bridge id.
+ExecStartPre=/usr/local/bin/openclaw-relay-bridge --config /etc/openclaw-relay-bridge.toml --print-id
+ExecStart=/usr/local/bin/openclaw-relay-bridge --config /etc/openclaw-relay-bridge.toml
+DynamicUser=yes
+StateDirectory=openclaw-relay-bridge
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+# Outbound to the relay's public 443 (TCP) plus loopback listeners; netlink for interface watch.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryMax=128M
+TasksMax=64
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

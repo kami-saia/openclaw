@@ -1,0 +1,27 @@
+[package]
+name = "openclaw-relay-bridge"
+version = "0.1.0"
+description = "Relay access bridge: answers a self-hosted iroh-relay's access checks for gateways that dial in over the relay"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+license = "MIT"
+
+# Standalone like openclaw-iroh-node: iroh adds ~260 crates the shared crates/ workspace
+# does not need. Runs on the relay host, next to iroh-relay and the access router.
+[workspace]
+
+[dependencies]
+# Same iroh as the iroh-relay and the gateway's tunnel child: the wire must match exactly.
+iroh = "=1.4.1"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "signal"] }
+toml = "1"
+
+[lints.clippy]
+all = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"

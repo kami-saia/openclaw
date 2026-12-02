@@ -82,12 +82,22 @@ function resolveSettings(
     return { missing: ["relayUrl"] };
   }
   // Devices reach the Gateway over an end-to-end encrypted tunnel.
-  return { stateDir, relayUrl: config.relayUrl, forwardedProto: "https" };
+  return {
+    stateDir,
+    relayUrl: config.relayUrl,
+    forwardedProto: "https",
+    ...(config.relayAccessBridge
+      ? { relayAccessBridge: config.relayAccessBridge.replace(/^iroh:/, "") }
+      : {}),
+  };
 }
 
 function sameSettings(a: TunnelRuntimeSettings, b: TunnelRuntimeSettings): boolean {
   return (
-    a.stateDir === b.stateDir && a.relayUrl === b.relayUrl && a.forwardedProto === b.forwardedProto
+    a.stateDir === b.stateDir &&
+    a.relayUrl === b.relayUrl &&
+    a.forwardedProto === b.forwardedProto &&
+    a.relayAccessBridge === b.relayAccessBridge
   );
 }
 

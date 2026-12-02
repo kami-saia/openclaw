@@ -60,4 +60,14 @@ export const GatewayPairedTunnelConfigSchema = z.strictObject({
   relayUrl: ServiceUrlSchema.optional(),
   /** Loopback port serving only the relay access check (for a relay on another host). */
   relayAccessPort: z.number().int().min(1).max(65_535).optional(),
+  /**
+   * Endpoint id of a relay access bridge (`iroh:<hex>` or bare hex). The tunnel child
+   * dials it through the relay and answers its access checks, so the relay host needs
+   * no port forward into this machine.
+   */
+  relayAccessBridge: z
+    .string()
+    .trim()
+    .regex(/^(?:iroh:)?[0-9a-f]{64}$/, "must be an iroh endpoint id (64 lowercase hex)")
+    .optional(),
 });

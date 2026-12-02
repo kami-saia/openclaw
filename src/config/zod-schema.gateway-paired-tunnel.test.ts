@@ -25,6 +25,15 @@ describe("gateway.pairedTunnel", () => {
     expect(parse({ port: 19000, pairedTunnel: { relayAccessPort: 19000 } }).success).toBe(false);
   });
 
+  it("takes a relay access bridge endpoint id with or without the iroh: prefix", () => {
+    const hex = "0123456789abcdef".repeat(4);
+    expect(parse({ pairedTunnel: { relayAccessBridge: hex } }).success).toBe(true);
+    expect(parse({ pairedTunnel: { relayAccessBridge: `iroh:${hex}` } }).success).toBe(true);
+    expect(parse({ pairedTunnel: { relayAccessBridge: hex.toUpperCase() } }).success).toBe(false);
+    expect(parse({ pairedTunnel: { relayAccessBridge: hex.slice(1) } }).success).toBe(false);
+    expect(parse({ pairedTunnel: { relayAccessBridge: `ssh:${hex}` } }).success).toBe(false);
+  });
+
   it("cannot be enabled together with OpenClaw ID", () => {
     const parsed = parse({ pairedTunnel: { enabled: true }, openclawId: { enabled: true } });
     expect(parsed.success).toBe(false);

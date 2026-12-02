@@ -49,7 +49,7 @@ function harness(initial: {
   const stop = vi.fn(async () => {});
   let ready: ((msg: { endpointKey: string }) => void) | undefined;
   let clock = 1_000;
-  let config: { enabled?: boolean; relayUrl?: string } | undefined = {
+  let config: { enabled?: boolean; relayUrl?: string; relayAccessBridge?: string } | undefined = {
     enabled: true,
     relayUrl: "https://relay.example",
   };
@@ -373,6 +373,25 @@ describe("paired tunnel service", () => {
     expect(h.stop).toHaveBeenCalledTimes(1);
     firstReady({ type: "ready", endpointKey: "iroh:stale", relayUrl: "", directAddrs: [] });
     expect(h.service.serverKey()).toBeUndefined();
+    await h.service.stop();
+  });
+
+  it("passes the relay access bridge as bare hex and restarts when it changes", async () => {
+    const hex = "ab".repeat(32);
+    const h = harness({});
+    h.setConfig({
+      enabled: true,
+      relayUrl: "https://relay.example",
+      relayAccessBridge: `iroh:${hex}`,
+    });
+    await h.service.reconcileRuntimePolicy();
+    expect(h.startRuntime.mock.calls[0]?.[0].settings.relayAccessBridge).toBe(hex);
+    await h.service.reconcileRuntimePolicy();
+    expect(h.startRuntime).toHaveBeenCalledTimes(1);
+    h.setConfig({ enabled: true, relayUrl: "https://relay.example" });
+    await h.service.reconcileRuntimePolicy();
+    expect(h.startRuntime).toHaveBeenCalledTimes(2);
+    expect(h.startRuntime.mock.calls[1]?.[0].settings.relayAccessBridge).toBeUndefined();
     await h.service.stop();
   });
 });

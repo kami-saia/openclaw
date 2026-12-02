@@ -1,0 +1,11 @@
+# /etc/openclaw-relay-bridge.toml
+key_path = "/var/lib/openclaw-relay-bridge/key"
+relay_url = "https://relay.example.com/"
+
+# One entry per Gateway that dials in over the relay. Point the access router's tenant at
+# the same port (http://127.0.0.1:<port>). The Gateway sets
+# gateway.pairedTunnel.relayAccessBridge to the id this bridge prints on start.
+[[tenants]]
+name = "example"
+gateway_id = "iroh:<64 lowercase hex: the Gateway tunnel endpoint id>"
+port = 18801
