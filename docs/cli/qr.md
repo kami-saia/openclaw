@@ -122,6 +122,11 @@ tunnel forwards to. Clients must not dial a loopback `url` when `relay` is
 present and go straight to the relay. These codes get full access, because the
 bootstrap token only travels inside the tunnel.
 
+A relay you host yourself can serve only this Gateway's devices: point
+iroh-relay's HTTP access check at the Gateway, which answers `true` only for its
+own tunnel key and the keys the tunnel admits, so revoking a device also cuts it
+off at the relay. See [`gateway.pairedTunnel`](/gateway/config-gateway).
+
 A plaintext LAN `ws://` URL stays limited even with a relay, since the client
 may still send the token over that direct route first. Join URLs and codes the
 CLI issues offline name no relay.

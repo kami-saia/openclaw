@@ -210,7 +210,9 @@ describe("paired tunnel service", () => {
     h.state.paired = [device(RAW_A)];
     h.change();
     await vi.advanceTimersByTimeAsync(0);
-    expect(h.pushes.at(-1)?.admitted).toEqual([boot, devicePeerKey(RAW_A)].toSorted((a, b) => a.localeCompare(b)));
+    expect(h.pushes.at(-1)?.admitted).toEqual(
+      [boot, devicePeerKey(RAW_A)].toSorted((a, b) => a.localeCompare(b)),
+    );
     // An unrelated change inside the window must not restart the grace.
     h.setClock(1_000 + CONSUMED_SETUP_CODE_GRACE_MS / 2);
     h.change();
@@ -258,6 +260,24 @@ describe("paired tunnel service", () => {
     expect(getPairedTunnelServerKey()).toBeUndefined();
     expect(h.listeners.size).toBe(0);
     expect(h.service.status()).toEqual({ state: "off" });
+  });
+
+  it("lets the relay serve its own key and the admitted set, nothing after stop", async () => {
+    const h = harness({ paired: [device(RAW_A), device(RAW_B, true)] });
+    await h.service.reconcileRuntimePolicy();
+    expect(h.service.isRelayPeerAdmitted(devicePeerKey(RAW_A)!)).toBe(false);
+    await h.ready();
+    expect(h.service.isRelayPeerAdmitted(SERVER_KEY)).toBe(true);
+    expect(h.service.isRelayPeerAdmitted(devicePeerKey(RAW_A)!)).toBe(true);
+    expect(h.service.isRelayPeerAdmitted(devicePeerKey(RAW_B)!)).toBe(false);
+
+    h.state.paired = [device(RAW_A, true)];
+    h.change();
+    await vi.waitFor(() => expect(h.pushes.at(-1)?.admitted).toEqual([]));
+    expect(h.service.isRelayPeerAdmitted(devicePeerKey(RAW_A)!)).toBe(false);
+
+    await h.service.stop();
+    expect(h.service.isRelayPeerAdmitted(SERVER_KEY)).toBe(false);
   });
 
   it("restarts on relay change and ignores the old runtime's ready", async () => {

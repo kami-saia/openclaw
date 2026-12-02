@@ -221,6 +221,16 @@ not grant access during a policy failure.
 - `terminal.detachedSessionTimeoutSeconds`: how long a terminal session survives after its connection drops (page reload, laptop sleep), staying reattachable via `terminal.attach` with its recent output replayed. Default: `300`. Set `0` to kill sessions the moment their connection drops. Changes hot-apply to existing detached sessions using their original disconnect time; expired sessions close immediately, while attached terminals keep running. Detached sessions keep running their commands, so shorten this on shared or exposed hosts.
 - `openclawId`: experimental [OpenClaw ID remote access](/concepts/experimental-features#openclaw-id-remote-access). `enabled` is the Labs switch (default `false`); `relayUrl` is the only iroh relay the tunnel uses; `issuerUrl`, `discoveryUrl` and `loaderDomain` are needed to turn on remote access for a claw; `clientId` (a public PKCE client) enables Sign in with OpenClaw ID in the Control UI account menu; `ownerDeviceInactivityDays` (default 90) and `memberDeviceInactivityDays` (default 30) set how long an owner device or a member's browser may go unused before the claw removes it. Off means inert: no tunnel child, no tunnel sockets and no calls to OpenClaw ID, Discovery or relays. Changes hot-apply.
 - `pairedTunnel`: relay access for devices already paired with this Gateway, without a VPN or an open port. `enabled` turns it on (default `false`); `relayUrl` is the only iroh relay the tunnel uses (`https://`, or `http://` on loopback for testbeds). The Gateway dials out to the relay and admits only the device keys of paired devices that still hold an unrevoked token, plus a one-time key derived from each live setup code; every connection still authenticates with a bootstrap or device token bound to that key, and shared Gateway secrets are refused over the tunnel. Traffic is end-to-end encrypted; the relay sees only ciphertext. Cannot be enabled together with `openclawId` yet. Off means inert: no tunnel child and no relay connection. Changes hot-apply.
+
+  To keep a self-hosted iroh-relay from serving strangers, point its access check at the Gateway's direct listener. While the tunnel runs, `POST /__openclaw__/paired-tunnel/relay-access` answers `200 true` for the Gateway's own tunnel key and the keys the tunnel admits, and `403 false` for anything else. The route is not found while the tunnel is off or when the request itself arrives through a tunnel. Add a per-client receive cap as well:
+
+  ```toml
+  access.http = { url = "http://127.0.0.1:18789/__openclaw__/paired-tunnel/relay-access" }
+
+  [limits.client.rx]
+  bytes_per_second = 2097152
+  ```
+
 - `remote.transport`: `ssh` (default) or `direct` (ws/wss). For `direct`, `remote.url` must be `wss://` for public hosts; plaintext `ws://` is accepted only for loopback, LAN, link-local, `.local`, `.ts.net`, and Tailscale CGNAT hosts.
 - `remote.url`: remote client endpoint. In macOS SSH mode, its loopback port selects the local tunnel port independently of `gateway.port`.
 - `remote.remotePort`: Gateway port on the remote SSH host. The macOS tunnel falls back to the port in `remote.url`, then `18789`; set this explicitly when the tunnel and destination ports differ.

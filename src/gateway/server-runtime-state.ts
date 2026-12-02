@@ -34,6 +34,7 @@ import {
   createSandboxHostHttpServer,
 } from "./mcp-app-sandbox-http.js";
 import { isLoopbackHost, resolveGatewayListenHosts } from "./net.js";
+import { withPairedTunnelRelayAccessRoute } from "./paired-tunnel/relay-access-http.js";
 import { createGatewayPortalService, type GatewayPortalService } from "./portals/portal-service.js";
 import { bindGatewayControlUiIngressHost } from "./remote-control-ui-ingress-host.js";
 import { MAX_PREAUTH_PAYLOAD_BYTES } from "./server-constants.js";
@@ -358,7 +359,11 @@ export async function createGatewayHttpTransport(params: {
       openAiChatCompletionsEnabled: params.openAiChatCompletionsEnabled,
       openResponsesEnabled: params.openResponsesEnabled,
       handleWatchNodeRequest: params.handleWatchNodeRequest,
-      handleHooksRequest: withVoiceStreamRoute(handleHooksRequest, loadRuntimeConfig), // FORK
+      // FORK: voice-stream and paired-tunnel relay-access routes ahead of hooks.
+      handleHooksRequest: withPairedTunnelRelayAccessRoute(
+        withVoiceStreamRoute(handleHooksRequest, loadRuntimeConfig),
+        () => params.getGatewayRequestContext?.()?.pairedTunnelService,
+      ),
       handleMcpOAuthCallbackRequest,
       handlePluginRequest,
       shouldEnforcePluginGatewayAuth,

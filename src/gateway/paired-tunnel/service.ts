@@ -171,6 +171,8 @@ export function createPairedTunnelService(params: {
   let lastBootstrapKeys = new Map<string, number>();
   let graceUntil = new Map<string, number>();
   let retryAttempt = 0;
+  // The set last pushed to the tunnel child, mirrored for the relay access check.
+  let admittedKeys = new Set<string>();
 
   const enqueue = (step: () => Promise<void>): Promise<void> => {
     queue = queue.then(step, step);
@@ -226,6 +228,7 @@ export function createPairedTunnelService(params: {
       graceUntil = nextGrace;
       retryAttempt = 0;
       seq += 1;
+      admittedKeys = new Set(admitted);
       current.pushMembership(seq, admitted);
       if (nextExpiryMs !== undefined) {
         // One past expiry: a token is live through its expiry millisecond.
@@ -267,6 +270,7 @@ export function createPairedTunnelService(params: {
     setPairedTunnelServerKey(undefined);
     lastBootstrapKeys = new Map();
     graceUntil = new Map();
+    admittedKeys = new Set();
     retryAttempt = 0;
     generation += 1;
     const current = runtime;
@@ -334,6 +338,14 @@ export function createPairedTunnelService(params: {
     status: (): PairedTunnelStatus => status,
     /** The tunnel endpoint key setup codes name, once the child is ready. */
     serverKey: (): string | undefined => serverKey,
+    /**
+     * Whether the relay may serve `peerKey` (`iroh:<hex>`): this Gateway's own
+     * tunnel endpoint or a key the tunnel currently admits. Same set, same
+     * moment, so revoking a device also ends its use of the relay.
+     */
+    isRelayPeerAdmitted(peerKey: string): boolean {
+      return runtime !== undefined && (peerKey === serverKey || admittedKeys.has(peerKey));
+    },
     /**
      * Resolves once the tunnel admits the pairing state as of this call, so a
      * setup code is dialable by the time it is shown.
