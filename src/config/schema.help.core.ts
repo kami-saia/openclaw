@@ -148,6 +148,8 @@ export const CORE_FIELD_HELP: Record<string, string> = {
     "Turns on relay access for paired devices (default: false). Changes apply without restarting the Gateway. Also needs relayUrl. Setup codes issued while it runs carry the relay URL and the tunnel endpoint key.",
   "gateway.pairedTunnel.relayUrl":
     "The only iroh relay in the paired tunnel's relay map (no public n0 relays, DNS or pkarr). Traffic through it stays end-to-end encrypted between the device and this Gateway.",
+  "gateway.pairedTunnel.relayAccessPort":
+    "Optional loopback port (127.0.0.1) that serves only the relay access check, for a self-hosted iroh-relay on another host reached through a port forward. Forward the relay's access.http URL here instead of the main Gateway port, so the relay host gets no path to anything else. Listens only while relay access is on; changes apply without restarting the Gateway.",
   "gateway.sessionControl":
     "Explicit opt-ins for session control surfaces. Authentication and saved device grants do not enable publication or active steering.",
   "gateway.sessionControl.publicationWriteEnabled":

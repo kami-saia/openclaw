@@ -280,6 +280,89 @@ describe("paired tunnel service", () => {
     expect(h.service.isRelayPeerAdmitted(SERVER_KEY)).toBe(false);
   });
 
+  it("runs the access-check listener only while enabled, on the configured port", async () => {
+    const opened: number[] = [];
+    const closed: number[] = [];
+    let admittedBy: ((key: string) => boolean) | undefined;
+    let config: { enabled?: boolean; relayUrl?: string; relayAccessPort?: number } = {
+      enabled: true,
+      relayUrl: "https://relay.example",
+      relayAccessPort: 18798,
+    };
+    const service = createPairedTunnelService({
+      getConfig: () => config,
+      getStateDir: () => "/state",
+      getGatewayServer: () => undefined,
+      log: { info: vi.fn(), warn: vi.fn() },
+      admissionSource: async () => ({
+        pairedDevices: async () => [],
+        liveBootstrapTokens: async () => [],
+        onChange: () => () => {},
+      }),
+      startRuntime: (async (p: Parameters<NonNullable<StartArg>>[0]) => ({
+        settings: p.settings,
+        pushMembership: () => {},
+        stop: async () => {},
+      })) as never,
+      startRelayAccessListener: async ({ port, service: svc }) => {
+        opened.push(port);
+        admittedBy = (key) => svc.isRelayPeerAdmitted(key);
+        return { port, close: async () => void closed.push(port) };
+      },
+    });
+    await service.reconcileRuntimePolicy();
+    expect(opened).toEqual([18798]);
+    expect(admittedBy?.(SERVER_KEY)).toBe(false);
+
+    await service.reconcileRuntimePolicy();
+    expect(opened).toEqual([18798]);
+
+    config = { ...config, relayAccessPort: 18797 };
+    await service.reconcileRuntimePolicy();
+    expect([opened, closed]).toEqual([[18798, 18797], [18798]]);
+
+    config = { ...config, enabled: false };
+    await service.reconcileRuntimePolicy();
+    expect(closed).toEqual([18798, 18797]);
+
+    config = { ...config, enabled: true };
+    await service.reconcileRuntimePolicy();
+    await service.stop();
+    expect(closed).toEqual([18798, 18797, 18797]);
+  });
+
+  it("retries a failed listener bind on the next reconcile", async () => {
+    let attempts = 0;
+    const service = createPairedTunnelService({
+      getConfig: () => ({ enabled: true, relayUrl: "https://relay.example", relayAccessPort: 1 }),
+      getStateDir: () => "/state",
+      getGatewayServer: () => undefined,
+      log: { info: vi.fn(), warn: vi.fn() },
+      admissionSource: async () => ({
+        pairedDevices: async () => [],
+        liveBootstrapTokens: async () => [],
+        onChange: () => () => {},
+      }),
+      startRuntime: (async (p: Parameters<NonNullable<StartArg>>[0]) => ({
+        settings: p.settings,
+        pushMembership: () => {},
+        stop: async () => {},
+      })) as never,
+      startRelayAccessListener: async ({ port }) => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error("EADDRINUSE");
+        }
+        return { port, close: async () => {} };
+      },
+    });
+    await service.reconcileRuntimePolicy();
+    await service.reconcileRuntimePolicy();
+    expect(attempts).toBe(2);
+    expect(service.status()).toMatchObject({ state: "on" });
+    await service.stop();
+  });
+
   it("restarts on relay change and ignores the old runtime's ready", async () => {
     const h = harness({});
     await h.service.reconcileRuntimePolicy();

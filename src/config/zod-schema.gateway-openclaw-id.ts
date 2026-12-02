@@ -58,4 +58,6 @@ export const GatewayPairedTunnelConfigSchema = z.strictObject({
   enabled: z.boolean().optional(),
   /** The only iroh relay in the tunnel endpoint's relay map. */
   relayUrl: ServiceUrlSchema.optional(),
+  /** Loopback port serving only the relay access check (for a relay on another host). */
+  relayAccessPort: z.number().int().min(1).max(65_535).optional(),
 });

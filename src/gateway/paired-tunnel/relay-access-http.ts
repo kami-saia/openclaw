@@ -18,7 +18,7 @@ export const PAIRED_TUNNEL_RELAY_ACCESS_PATH = "/__openclaw__/paired-tunnel/rela
 const ENDPOINT_ID_HEADER = "x-iroh-endpoint-id";
 const ENDPOINT_ID_PATTERN = /^[0-9a-f]{64}$/;
 
-type RelayAccessService = {
+export type RelayAccessService = {
   status(): { state: string };
   isRelayPeerAdmitted(peerKey: string): boolean;
 };

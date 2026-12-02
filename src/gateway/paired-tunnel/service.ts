@@ -12,6 +12,8 @@ import type { TunnelRuntime, TunnelRuntimeSettings } from "../openclaw-id/tunnel
 import type { TunnelSupervisorStatus } from "../openclaw-id/tunnel-supervisor.js";
 import { setPairedTunnelServerKey } from "./peer-binding.js";
 import { deriveBootstrapPeerKey, devicePeerKey } from "./peer-key.js";
+import type { RelayAccessService } from "./relay-access-http.js";
+import type { RelayAccessListener } from "./relay-access-listener.js";
 
 export type PairedTunnelStatus =
   | { state: "off" }
@@ -56,6 +58,12 @@ type StartRuntime = (params: {
   profile: { name: string; transportKind: "paired-tunnel" };
   onReady: (ready: TunnelReadyMessage) => void;
 }) => Promise<Pick<TunnelRuntime, "settings" | "pushMembership" | "stop">>;
+
+type StartRelayAccessListener = (params: {
+  port: number;
+  service: RelayAccessService;
+  onError?: (error: Error) => void;
+}) => Promise<RelayAccessListener>;
 
 export const PAIRED_TUNNEL_PROFILE = {
   name: "paired-tunnel",
@@ -151,6 +159,7 @@ export function createPairedTunnelService(params: {
   /** Test seams. */
   admissionSource?: () => Promise<PairedTunnelAdmissionSource>;
   startRuntime?: StartRuntime;
+  startRelayAccessListener?: StartRelayAccessListener;
   now?: () => number;
 }) {
   const now = params.now ?? Date.now;
@@ -173,6 +182,8 @@ export function createPairedTunnelService(params: {
   let retryAttempt = 0;
   // The set last pushed to the tunnel child, mirrored for the relay access check.
   let admittedKeys = new Set<string>();
+  // Loopback listener for a remote relay's access check, while configured.
+  let accessListener: { configuredPort: number; listener: RelayAccessListener } | undefined;
 
   const enqueue = (step: () => Promise<void>): Promise<void> => {
     queue = queue.then(step, step);
@@ -278,19 +289,59 @@ export function createPairedTunnelService(params: {
     await current?.stop();
   };
 
+  const closeAccessListener = async () => {
+    const current = accessListener;
+    accessListener = undefined;
+    await current?.listener.close();
+  };
+
+  /** Keeps the access-check listener on the configured port while enabled. */
+  const reconcileAccessListener = async (port: number | undefined) => {
+    // A failed bind leaves nothing here, so the next reconcile retries it.
+    if (accessListener && accessListener.configuredPort === port) {
+      return;
+    }
+    await closeAccessListener();
+    if (port === undefined) {
+      return;
+    }
+    try {
+      const start =
+        params.startRelayAccessListener ??
+        (await import("./relay-access-listener.js")).startRelayAccessListener;
+      accessListener = {
+        configuredPort: port,
+        listener: await start({
+          port,
+          service,
+          onError: (error) =>
+            params.log.warn(`paired-tunnel: relay access listener error: ${String(error)}`),
+        }),
+      };
+      params.log.info(`paired-tunnel: relay access check listening on 127.0.0.1:${port}`);
+    } catch (error) {
+      params.log.warn(
+        `paired-tunnel: could not listen for relay access checks on 127.0.0.1:${port}: ${String(error)}`,
+      );
+    }
+  };
+
   const reconcile = async () => {
     const config = params.getConfig();
     if (closed || !config || !isEnabled(config)) {
+      await closeAccessListener();
       await stopRuntime();
       status = { state: "off" };
       return;
     }
     const settings = resolveSettings(config, params.getStateDir());
     if ("missing" in settings) {
+      await closeAccessListener();
       await stopRuntime();
       status = { state: "unconfigured", missing: settings.missing };
       return;
     }
+    await reconcileAccessListener(config.relayAccessPort);
     if (runtime && sameSettings(runtime.settings, settings)) {
       return;
     }
@@ -329,12 +380,13 @@ export function createPairedTunnelService(params: {
     } catch (error) {
       unsubscribe?.();
       unsubscribe = undefined;
+      await closeAccessListener();
       status = { state: "failed", reason: error instanceof Error ? error.message : String(error) };
       params.log.warn(`paired-tunnel: could not start relay access: ${status.reason}`);
     }
   };
 
-  return {
+  const service = {
     status: (): PairedTunnelStatus => status,
     /** The tunnel endpoint key setup codes name, once the child is ready. */
     serverKey: (): string | undefined => serverKey,
@@ -362,11 +414,13 @@ export function createPairedTunnelService(params: {
     stop(): Promise<void> {
       closed = true;
       return enqueue(async () => {
+        await closeAccessListener();
         await stopRuntime();
         status = { state: "off" };
       });
     },
   };
+  return service;
 }
 
 export type PairedTunnelService = ReturnType<typeof createPairedTunnelService>;

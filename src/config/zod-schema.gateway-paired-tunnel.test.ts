@@ -16,6 +16,15 @@ describe("gateway.pairedTunnel", () => {
     expect(parse({ pairedTunnel: { enabled: true, peers: [] } }).success).toBe(false);
   });
 
+  it("takes a relay access check port that differs from the Gateway's ports", () => {
+    expect(parse({ pairedTunnel: { relayAccessPort: 18798 } }).success).toBe(true);
+    expect(parse({ pairedTunnel: { relayAccessPort: 0 } }).success).toBe(false);
+    expect(parse({ pairedTunnel: { relayAccessPort: 65_536 } }).success).toBe(false);
+    const clash = parse({ pairedTunnel: { relayAccessPort: 18789 } });
+    expect(clash.error?.issues[0]?.path).toEqual(["gateway", "pairedTunnel", "relayAccessPort"]);
+    expect(parse({ port: 19000, pairedTunnel: { relayAccessPort: 19000 } }).success).toBe(false);
+  });
+
   it("cannot be enabled together with OpenClaw ID", () => {
     const parsed = parse({ pairedTunnel: { enabled: true }, openclawId: { enabled: true } });
     expect(parsed.success).toBe(false);

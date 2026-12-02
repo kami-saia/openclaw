@@ -21,6 +21,7 @@ export const GATEWAY_FIELD_LABELS: Record<string, string> = {
   "gateway.pairedTunnel": "Paired Device Relay Access",
   "gateway.pairedTunnel.enabled": "Paired Device Relay Access Enabled",
   "gateway.pairedTunnel.relayUrl": "Paired Device Relay URL",
+  "gateway.pairedTunnel.relayAccessPort": "Paired Device Relay Access Check Port",
   "gateway.publicOrigin": "Gateway Public Origin",
   "gateway.controlUi": "Web app",
   "gateway.controlUi.enabled": "Web App Enabled",

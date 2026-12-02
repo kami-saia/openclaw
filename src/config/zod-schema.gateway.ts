@@ -657,6 +657,17 @@ export const GatewayConfigSchema = z
         message: "Paired-device relay access cannot be enabled together with OpenClaw ID",
       });
     }
+    const accessPort = gateway.pairedTunnel?.relayAccessPort;
+    if (
+      accessPort !== undefined &&
+      (accessPort === (gateway.port ?? 18789) || accessPort === gateway.portals?.ingress?.port)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["pairedTunnel", "relayAccessPort"],
+        message: "Relay access check port must differ from the Gateway and portal ingress ports",
+      });
+    }
     const ingress = gateway.portals?.ingress;
     if (!ingress) {
       return;

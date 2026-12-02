@@ -231,6 +231,8 @@ not grant access during a policy failure.
   bytes_per_second = 2097152
   ```
 
+  When the relay runs on another host, set `pairedTunnel.relayAccessPort` and forward the relay's `access.http` URL to that port (for example `ssh -R 127.0.0.1:18799:127.0.0.1:18798`). The Gateway then listens on `127.0.0.1:<relayAccessPort>` with only this route, so the forward gives the relay host no path to the rest of the Gateway.
+
 - `remote.transport`: `ssh` (default) or `direct` (ws/wss). For `direct`, `remote.url` must be `wss://` for public hosts; plaintext `ws://` is accepted only for loopback, LAN, link-local, `.local`, `.ts.net`, and Tailscale CGNAT hosts.
 - `remote.url`: remote client endpoint. In macOS SSH mode, its loopback port selects the local tunnel port independently of `gateway.port`.
 - `remote.remotePort`: Gateway port on the remote SSH host. The macOS tunnel falls back to the port in `remote.url`, then `18789`; set this explicitly when the tunnel and destination ports differ.
