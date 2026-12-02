@@ -35,6 +35,8 @@ pub const ALPN: &[u8] = b"openclaw/relay-access/1";
 const CHECK_TIMEOUT: Duration = Duration::from_millis(800);
 /// An incoming connection that has not finished its handshake by then is dropped.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Handshakes in flight: beyond this, new connections are refused unanswered.
+const MAX_HANDSHAKES: usize = 32;
 const CLOSE_NOT_PINNED: u32 = 1;
 const CLOSE_REPLACED: u32 = 2;
 const CLOSE_SHUTDOWN: u32 = 0;
@@ -93,8 +95,13 @@ impl Bridge {
     }
 
     /// Handles one incoming connection: handshake under a deadline, pinned peers only, then
-    /// holds the tenant slot until the connection ends.
-    async fn serve_incoming(self: Arc<Self>, incoming: iroh::endpoint::Incoming) {
+    /// holds the tenant slot until the connection ends. `handshake` is released once the peer
+    /// is admitted: held connections are already bounded by the tenant slots.
+    async fn serve_incoming(
+        self: Arc<Self>,
+        incoming: iroh::endpoint::Incoming,
+        handshake: tokio::sync::OwnedSemaphorePermit,
+    ) {
         let conn = match tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
             incoming
                 .accept()
@@ -125,6 +132,7 @@ impl Bridge {
             conn.close(VarInt::from_u32(CLOSE_NOT_PINNED), b"wrong alpn");
             return;
         }
+        drop(handshake);
         let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         let previous = tenant
             .slot
@@ -200,8 +208,13 @@ pub async fn bind(key: SecretKey, transport: Transport) -> Result<Endpoint, Stri
 
 /// Accepts connections until the endpoint closes.
 pub async fn accept_loop(bridge: Arc<Bridge>, endpoint: Endpoint) {
+    let handshakes = Arc::new(tokio::sync::Semaphore::new(MAX_HANDSHAKES));
     while let Some(incoming) = endpoint.accept().await {
-        tokio::spawn(bridge.clone().serve_incoming(incoming));
+        let Ok(permit) = handshakes.clone().try_acquire_owned() else {
+            incoming.refuse();
+            continue;
+        };
+        tokio::spawn(bridge.clone().serve_incoming(incoming, permit));
     }
 }
 
@@ -211,18 +224,25 @@ fn load_key(path: &Path, create: bool) -> Result<SecretKey, String> {
         io::Write,
         os::unix::fs::{OpenOptionsExt, PermissionsExt},
     };
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            let mode = std::fs::metadata(path)
-                .map_err(|e| e.to_string())?
-                .permissions()
-                .mode();
-            if mode & 0o077 != 0 {
+    // One open, no symlinks; permissions come from the opened file, not a second path lookup.
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc_o_nofollow())
+        .open(path);
+    match opened {
+        Ok(file) => {
+            use std::io::Read;
+            let meta = file.metadata().map_err(|e| e.to_string())?;
+            if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 {
                 return Err(format!(
-                    "{} must not be readable by group or others",
+                    "{} must be a regular file not readable by group or others",
                     path.display()
                 ));
             }
+            let mut text = String::new();
+            file.take(256)
+                .read_to_string(&mut text)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
             SecretKey::from_str(text.trim()).map_err(|e| format!("{}: {e}", path.display()))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
@@ -230,6 +250,7 @@ fn load_key(path: &Path, create: bool) -> Result<SecretKey, String> {
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
+                .custom_flags(libc_o_nofollow())
                 .mode(0o600)
                 .open(path)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -239,6 +260,11 @@ fn load_key(path: &Path, create: bool) -> Result<SecretKey, String> {
         }
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
+}
+
+/// `O_NOFOLLOW` on Linux (the only supported host) without pulling in the libc crate.
+const fn libc_o_nofollow() -> i32 {
+    0o400000
 }
 
 pub fn hex(bytes: &[u8]) -> String {

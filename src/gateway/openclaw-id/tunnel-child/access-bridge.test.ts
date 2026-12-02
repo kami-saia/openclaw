@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { RELAY_ACCESS_ALPN, RelayAccessBridgeClient, readEndpointId } from "./access-bridge.js";
+import {
+  RELAY_ACCESS_ALPN,
+  RelayAccessBridgeClient,
+  readEndpointId,
+  writeAnswer,
+} from "./access-bridge.js";
 import type { IrohConnection, IrohEndpoint, IrohRecvStream, IrohSendStream } from "./addon.js";
 
 const BRIDGE = "b".repeat(64);
@@ -182,5 +187,30 @@ describe("RelayAccessBridgeClient", () => {
     await vi.waitFor(() => expect(connect.mock.calls.length).toBeGreaterThanOrEqual(3));
     client.stop();
     await running;
+  });
+});
+
+describe("writeAnswer", () => {
+  it("writes one byte and finishes", async () => {
+    const send = sendSpy();
+    await writeAnswer(send, true);
+    expect(send.written).toEqual([1]);
+    expect(send.finish).toHaveBeenCalled();
+    expect(send.reset).not.toHaveBeenCalled();
+  });
+
+  it("resets a stream whose write never completes", async () => {
+    vi.useFakeTimers();
+    try {
+      const send = sendSpy();
+      send.write = vi.fn(() => new Promise<void>(() => {}));
+      const done = writeAnswer(send, false);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await done;
+      expect(send.reset).toHaveBeenCalledWith(1);
+      expect(send.finish).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

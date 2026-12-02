@@ -16,6 +16,8 @@ const ENDPOINT_ID_BYTES = 32;
 const MAX_CONCURRENT_CHECKS = 32;
 /** A check that does not deliver its id in time is reset. */
 const CHECK_READ_TIMEOUT_MS = 2_000;
+/** An answer the bridge does not take in time (no stream credit) is reset. */
+const CHECK_WRITE_TIMEOUT_MS = 2_000;
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 /** A connection that lived this long resets the retry backoff. */
@@ -110,9 +112,7 @@ export class RelayAccessBridgeClient {
       await bi.send.reset(STREAM_RESET_BAD_REQUEST).catch(() => {});
       return;
     }
-    const admitted = this.params.isAdmitted(`iroh:${id}`);
-    await bi.send.write(Uint8Array.of(admitted ? 1 : 0));
-    await bi.send.finish();
+    await writeAnswer(bi.send, this.params.isAdmitted(`iroh:${id}`));
   }
 
   private sleep(ms: number): Promise<void> {
@@ -164,6 +164,29 @@ export async function readEndpointId(recv: IrohRecvStream): Promise<string | nul
     return id;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Writes the one-byte answer and finishes, or resets the stream if that stalls. */
+export async function writeAnswer(send: IrohSendStream, admitted: boolean): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), CHECK_WRITE_TIMEOUT_MS);
+    timer.unref();
+  });
+  const write = (async () => {
+    await send.write(Uint8Array.of(admitted ? 1 : 0));
+    await send.finish();
+    return true;
+  })();
+  try {
+    if (!(await Promise.race([write, timeout]))) {
+      await send.reset(STREAM_RESET_BAD_REQUEST).catch(() => {});
+    }
+  } catch {
+    await send.reset(STREAM_RESET_BAD_REQUEST).catch(() => {});
   } finally {
     clearTimeout(timer);
   }

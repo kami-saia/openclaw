@@ -401,3 +401,27 @@ async fn http_listener_contract() {
     // A slow client gets dropped after the read timeout without an answer.
     assert_eq!(raw(format!("POST {PATH} HTTP/1.1\r\n")).await, "");
 }
+
+#[test]
+fn key_file_refuses_symlinks_and_loose_permissions() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = std::env::temp_dir().join(format!("relay-bridge-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bridge.key");
+    let created = crate::load_key(&path, true).unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        crate::load_key(&path, false).unwrap().public(),
+        created.public()
+    );
+    let link = dir.join("link.key");
+    symlink(&path, &link).unwrap();
+    assert!(crate::load_key(&link, false).is_err());
+    assert!(crate::load_key(&link, true).is_err());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(crate::load_key(&path, false).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
