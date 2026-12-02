@@ -66,6 +66,8 @@ export type IrohBinding = {
     relayUrl?: string;
     alpns?: Uint8Array[];
     bindAddr?: string;
+    /** False binds no IP transports: the endpoint is reachable through its relay only. */
+    ipTransports?: boolean;
   }): Promise<IrohEndpoint>;
   /** The endpoint class; bindings built before relay status was exposed lack its watcher. */
   Endpoint: { prototype: Partial<Pick<IrohEndpoint, "watchHomeRelay">> };

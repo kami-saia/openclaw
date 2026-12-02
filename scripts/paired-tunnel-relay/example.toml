@@ -3,6 +3,7 @@
 listen_port = 18800
 timeout_ms = 1000
 max_inflight = 32
+gateway_max_inflight = 8
 
 [[gateways]]
 name = "personal"

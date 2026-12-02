@@ -14,7 +14,7 @@ import {
   type TunnelStartMessage,
   type TunnelToGatewayMessage,
 } from "../tunnel-ipc.js";
-import { RelayAccessBridgeClient } from "./access-bridge.js";
+import { RelayAccessBridgeClient, relayAccessBindOptions } from "./access-bridge.js";
 import { loadIrohBinding, type IrohBinding, type IrohEndpoint } from "./addon.js";
 import {
   ed25519PublicKeyHex,
@@ -111,6 +111,7 @@ async function serve(
       relayUrl: start.relayUrl,
       alpns: [TUNNEL_ALPN_BYTES],
       ...(start.bindAddr ? { bindAddr: start.bindAddr } : {}),
+      ...relayAccessBindOptions(start.relayAccessBridge),
     });
   } finally {
     key.fill(0);

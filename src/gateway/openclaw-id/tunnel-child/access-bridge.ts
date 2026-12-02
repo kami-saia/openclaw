@@ -1,7 +1,8 @@
 // Relay access bridge client: dials a bridge that runs next to a self-hosted iroh-relay
 // and answers its access checks over that one connection, so the relay host needs no
-// port forward into this machine. The dial goes through the relay (outbound HTTPS only);
-// no direct addresses are offered. The bridge opens one bidirectional stream per check:
+// port forward into this machine. The dial goes through the relay (outbound HTTPS only).
+// A Gateway behind a bridge binds relay-only (see relayAccessBindOptions), so neither the
+// bridge nor paired devices learn its local addresses. The bridge opens one bidirectional stream per check:
 // it writes the 32-byte endpoint id and finishes, the child writes one byte (1 = admit,
 // 0 = refuse) and finishes. Answers come from the same admitted set the tunnel uses.
 import type { IrohConnection, IrohEndpoint, IrohRecvStream, IrohSendStream } from "./addon.js";
@@ -23,6 +24,17 @@ const RETRY_MAX_MS = 30_000;
 /** A connection that lived this long resets the retry backoff. */
 const STABLE_MS = 60_000;
 const STREAM_RESET_BAD_REQUEST = 1;
+
+/**
+ * Endpoint bind options for a tunnel that uses a relay access bridge. Such a Gateway sits
+ * where the relay host cannot reach in, so it binds no IP transports: the relay host never
+ * learns its local or NAT addresses, and every device path goes through the relay.
+ */
+export function relayAccessBindOptions(relayAccessBridge: string | undefined): {
+  ipTransports?: false;
+} {
+  return relayAccessBridge ? { ipTransports: false } : {};
+}
 
 export class RelayAccessBridgeClient {
   private stopped = false;

@@ -3,6 +3,7 @@ import {
   RELAY_ACCESS_ALPN,
   RelayAccessBridgeClient,
   readEndpointId,
+  relayAccessBindOptions,
   writeAnswer,
 } from "./access-bridge.js";
 import type { IrohConnection, IrohEndpoint, IrohRecvStream, IrohSendStream } from "./addon.js";
@@ -212,5 +213,13 @@ describe("writeAnswer", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("relayAccessBindOptions", () => {
+  it("binds relay-only behind a bridge and keeps direct paths otherwise", () => {
+    expect(relayAccessBindOptions(BRIDGE)).toEqual({ ipTransports: false });
+    expect(relayAccessBindOptions(undefined)).toEqual({});
+    expect(relayAccessBindOptions("")).toEqual({});
   });
 });

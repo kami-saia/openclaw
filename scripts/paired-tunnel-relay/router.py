@@ -25,12 +25,13 @@ class Config:
     gateways: tuple[Gateway, ...]
     timeout_ms: int = 1000
     max_inflight: int = 32
+    gateway_max_inflight: int = 8
 
 
 def load_config(path: str) -> Config:
     with open(path, "rb") as source:
         raw = tomllib.load(source)
-    if set(raw) - {"listen_port", "gateways", "timeout_ms", "max_inflight"}:
+    if set(raw) - {"listen_port", "gateways", "timeout_ms", "max_inflight", "gateway_max_inflight"}:
         raise ValueError("unknown router config field")
 
     def integer(value, low, high):
@@ -56,11 +57,17 @@ def load_config(path: str) -> Config:
         gateways.append(Gateway(name, upstream_port))
     if not gateways:
         raise ValueError("at least one gateway is required")
+    max_inflight = integer(raw.get("max_inflight", 32), 1, 1024)
+    gateway_max_inflight = integer(raw.get("gateway_max_inflight", 8), 1, 1024)
+    # Slow Gateways together must leave request slots free, or they starve the fast ones.
+    if gateway_max_inflight * len(gateways) >= max_inflight:
+        raise ValueError("gateway_max_inflight times the gateway count must stay below max_inflight")
     return Config(
         port,
         tuple(gateways),
         integer(raw.get("timeout_ms", 1000), 1, 10000),
-        integer(raw.get("max_inflight", 32), 1, 1024),
+        max_inflight,
+        gateway_max_inflight,
     )
 
 
@@ -114,9 +121,24 @@ class Router:
     def __init__(self, config: Config):
         self.config = config
         self.inflight = 0
+        self.probing = {gateway.name: 0 for gateway in config.gateways}
+
+    async def bounded_probe(self, gateway: Gateway, endpoint_id: str) -> bool:
+        # A Gateway already at its cap answers deny at once instead of queueing, so one slow
+        # Gateway cannot hold requests open and starve the others. One event loop owns these.
+        if self.probing[gateway.name] >= self.config.gateway_max_inflight:
+            return False
+        self.probing[gateway.name] += 1
+        try:
+            return await probe(gateway, endpoint_id)
+        finally:
+            self.probing[gateway.name] -= 1
 
     async def admitted(self, endpoint_id: str) -> bool:
-        tasks = [asyncio.create_task(probe(gateway, endpoint_id)) for gateway in self.config.gateways]
+        tasks = [
+            asyncio.create_task(self.bounded_probe(gateway, endpoint_id))
+            for gateway in self.config.gateways
+        ]
         try:
             for result in asyncio.as_completed(tasks):
                 if await result:

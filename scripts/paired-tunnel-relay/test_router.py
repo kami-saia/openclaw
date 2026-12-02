@@ -30,6 +30,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*self.handlers, return_exceptions=True)
         await self.stack.aclose()
         self.assertTrue(all(router.inflight == 0 for router in self.routers))
+        self.assertTrue(all(not any(router.probing.values()) for router in self.routers))
 
     async def server(self, handler):
         async def tracked(reader, writer):
@@ -153,6 +154,33 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"403 Forbidden", await asyncio.wait_for(reader.read(), 3))
         self.assertEqual(calls, [])
 
+    async def test_slow_gateway_cannot_starve_a_fast_one(self):
+        # A slow Gateway holds its probes; past its cap it is skipped, so requests the fast
+        # Gateway admits keep finishing while unknown keys flood the router.
+        release = asyncio.Event()
+
+        async def slow(reader, writer):
+            await release.wait()
+
+        slow_port = await self.server(slow)
+        fast_port, _ = await self.gateway({B})
+        port, router = await self.router(
+            [slow_port, fast_port], max_inflight=8, gateway_max_inflight=2, timeout_ms=3000
+        )
+        # Fill every request slot: without the per-Gateway cap all 8 would wait on the slow one.
+        flood = [asyncio.create_task(self.request(port, UNKNOWN)) for _ in range(8)]
+        async def settled():
+            while router.probing["gw0"] < 2 or router.inflight > 2:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(settled(), 1)
+        for _ in range(10):
+            self.assertTrue((await asyncio.wait_for(self.request(port, B), 1)).endswith(b"true"))
+        self.assertIn(b"403 Forbidden", await asyncio.wait_for(self.request(port, UNKNOWN), 1))
+        release.set()
+        for response in await asyncio.gather(*flood):
+            self.assertIn(b"403 Forbidden", response)
+
     def test_config_ports_are_unique_and_loopback_only(self):
         example = Path(__file__).with_name("example.toml")
         config = load_config(str(example))
@@ -163,6 +191,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             'listen_port=18800\n[[gateways]]\nname="a"\nport=true',
             'listen_port=18800\n[[gateways]]\nname="a"\nport=1\nhost="evil.example"',
             example.read_text() + '\n[[gateways]]\nname="work"\nport=18802',
+            example.read_text().replace("max_inflight = 32", "max_inflight = 16"),
         ]:
             with tempfile.NamedTemporaryFile(mode="w", suffix=".toml") as source:
                 source.write(text)

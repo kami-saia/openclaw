@@ -31,6 +31,7 @@ The iroh-relay 1.4.1 `HttpAccess` implementation sends one endpoint ID, not a de
 - Bind is hardcoded to `127.0.0.1`; do not publish admission ports through a firewall or reverse proxy.
 - All configured Gateway checks run concurrently under one deadline. First exact `200 true` wins and cancels outstanding checks. Errors, invalid replies, timeout, and overload fail closed.
 - `max_inflight` bounds concurrent admission requests; HTTP parsing and response sizes are bounded as well. Keep the existing iroh connection and bandwidth limits.
+- `gateway_max_inflight` (default 8) bounds open checks per Gateway. A Gateway at its cap answers deny at once instead of queueing, so a slow or stalled Gateway cannot fill `max_inflight` and lock out the others. `gateway_max_inflight` times the number of Gateways must stay below `max_inflight`; `--check` rejects anything else.
 - There is no admission cache or pushed key database. Configuration is static: restart the router after editing its TOML.
 - An offline personal Gateway does not block the second Gateway from answering. A router outage denies all **new** relay admissions; access checks do not retroactively disconnect existing relay sockets.
 
@@ -162,7 +163,7 @@ iroh-relay access.http -> 127.0.0.1:18800 (router)
         -> second Gateway tunnel child (answers from its admitted set)
 ```
 
-The bridge is relay-only (no direct IP paths) and accepts exactly one Gateway per tenant: the endpoint id pinned in its TOML. Any other peer is closed with `not pinned` before touching tenant state, and a reconnect from the pinned Gateway replaces the old connection. Each check is one bi-stream (32-byte id in, one answer byte out) capped at 800 ms; no connection, an error, or a timeout answers deny. On loopback it serves the router's existing HTTP contract, so `router.py` and its TOML don't change: point the tenant's port at the bridge.
+The bridge is relay-only (no direct IP paths). So is a Gateway with `relayAccessBridge` set: its tunnel binds no IP transports, so the relay host never learns that machine's local or NAT addresses, and its devices always connect through the relay. The bridge accepts exactly one Gateway per tenant: the endpoint id pinned in its TOML. Any other peer is closed with `not pinned` before touching tenant state, and a reconnect from the pinned Gateway replaces the old connection. Each check is one bi-stream (32-byte id in, one answer byte out) capped at 800 ms; no connection, an error, or a timeout answers deny. On loopback it serves the router's existing HTTP contract, so `router.py` and its TOML don't change: point the tenant's port at the bridge.
 
 The bridge needs the relay itself to admit the Gateway's endpoint and the bridge's own id; the bridge admits both (pinned ids and itself) on its tenant port, so the union router lets them in.
 
@@ -272,6 +273,7 @@ On the VM, inspect the supplied unit. It runs `/opt/openclaw-relay-access/router
 listen_port = 18800
 timeout_ms = 1000
 max_inflight = 32
+gateway_max_inflight = 8
 
 [[gateways]]
 name = "personal"
