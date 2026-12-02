@@ -1,5 +1,6 @@
 import {
   CONTROL_PLANE_WRITE,
+  OBSERVATION,
   OWN_SESSION_WRITE,
   PROFILE_DEPENDENT,
 } from "./core-descriptor-options.js";
@@ -41,6 +42,7 @@ export const CORE_GATEWAY_METHOD_SPECS_APPENDED = [
     "2026.11",
     CONTROL_PLANE_WRITE,
   ],
+  ["templates.add.status", "templates-add", "operator.admin", "2026.11", OBSERVATION],
   // FORK: tts.stream mints one-off streaming voice URLs for node voice.play.
   // The handler lives in server-methods/tts.ts; without this row the registry
   // skips it and dispatch reports `unknown method: tts.stream`. Keep it LAST:

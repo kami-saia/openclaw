@@ -23,6 +23,7 @@ export type SessionEntryWriteOptions = {
   /** Only an explicit sessions.patch may add the one-way independence stamp. */
   independenceMutation?: boolean;
   shellCallMutation?: boolean;
+  authoringPresentationMutation?: boolean;
   /** Canonical row revalidated in this write transaction; null proves absence. */
   canonicalPreviousEntry?: SessionEntry | null;
   /** Raw canonical columns from the same transaction, for exact no-op comparison. */

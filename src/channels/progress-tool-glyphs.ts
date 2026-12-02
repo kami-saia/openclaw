@@ -4,6 +4,7 @@ export const PROGRESS_TOOL_GLYPHS: Readonly<Record<string, string>> = {
   archive: "🗜️",
   arrowLeftRight: "↔️",
   audioLines: "🔊",
+  automations: "🕒",
   barChart: "📊",
   bot: "🤖",
   braces: "🧮",

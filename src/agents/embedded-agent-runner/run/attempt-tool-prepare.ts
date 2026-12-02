@@ -351,6 +351,22 @@ export async function prepareEmbeddedAttemptToolBase(params: {
   };
   let webSearchUnconfigured = false;
   let messageToolAvailable = true;
+  const toolHookContext = {
+    getRunAbortDeadlineAtMs: () => getRunAbortDeadlineAtMs?.(),
+    awaitSessionDiffBaseline,
+    watchdogAttempt: getGatewayToolCallerIdentity()?.watchdogAttempt,
+    agentId: params.setup.sessionAgentId,
+    config: attempt.config,
+    cwd: params.setup.effectiveCwd,
+    sessionKey: params.setup.sandboxSessionKey,
+    sessionId: attempt.sessionId,
+    runId: attempt.runId,
+    approvalReviewerDeviceId: participationCeiling ? undefined : attempt.approvalReviewerDeviceId,
+    channelId: attempt.currentChannelId,
+    trace: toolRunContext.trace,
+    onToolOutcome: attempt.onToolOutcome,
+    allocateToolOutcomeOrdinal: attempt.allocateToolOutcomeOrdinal,
+  };
   const constructTools = async (
     sessionPermissionPolicy: PreparedSessionPermissionPolicy | undefined,
     abortSignal: AbortSignal,
@@ -369,13 +385,27 @@ export async function prepareEmbeddedAttemptToolBase(params: {
         // FORK: live session handles for the agent-driven `compact` tool.
         ...(params.compactToolRuntime ? { compactToolRuntime: params.compactToolRuntime } : {}),
         awaitSessionDiffBaseline,
-        getRunAbortDeadlineAtMs: () => getRunAbortDeadlineAtMs?.(),
+        getRunAbortDeadlineAtMs: toolHookContext.getRunAbortDeadlineAtMs,
+        watchdogAttempt: toolHookContext.watchdogAttempt,
         pluginExecutionSkillsSnapshot,
         assertInvocationCurrent: assertActive,
         prepareHostFileMutation: assertActive?.prepareSessionSourceStorageEffect,
         agentId: params.setup.sessionAgentId,
         spillOwner,
         ...buildConversationContext(),
+        ...(attempt.prompt?.includes("knowledge_plan_conversations") && completionCheck
+          ? {
+              toolBindings: {
+                ...attempt.toolBindings,
+                knowledge_conversation_history_after: (key: string) =>
+                  completionCheck.conversationScribe?.historyAfter(key),
+                knowledge_plan_conversations: (key: string, updatedAt: number) =>
+                  completionCheck.conversationScribe?.isListedAt(key, updatedAt) ?? true,
+                knowledge_finish_conversation: (key: string, through: number) =>
+                  completionCheck.conversationScribe?.publicationWindow(key, through),
+              },
+            }
+          : {}),
         exec: {
           ...attempt.execOverrides,
           admitShellCall: createShellCallAdmission(attempt),
@@ -518,24 +548,7 @@ export async function prepareEmbeddedAttemptToolBase(params: {
       bindRunAbortDeadline: (source: () => number | undefined) => {
         getRunAbortDeadlineAtMs = source;
       },
-      toolHookContext: {
-        getRunAbortDeadlineAtMs: () => getRunAbortDeadlineAtMs?.(),
-        awaitSessionDiffBaseline,
-        watchdogAttempt: getGatewayToolCallerIdentity()?.watchdogAttempt,
-        agentId: params.setup.sessionAgentId,
-        config: attempt.config,
-        cwd: params.setup.effectiveCwd,
-        sessionKey: params.setup.sandboxSessionKey,
-        sessionId: attempt.sessionId,
-        runId: attempt.runId,
-        approvalReviewerDeviceId: participationCeiling
-          ? undefined
-          : attempt.approvalReviewerDeviceId,
-        channelId: attempt.currentChannelId,
-        trace: params.runTrace,
-        onToolOutcome: attempt.onToolOutcome,
-        allocateToolOutcomeOrdinal: attempt.allocateToolOutcomeOrdinal,
-      },
+      toolHookContext,
       get toolAbortSignal() {
         return toolAbortSignal;
       },

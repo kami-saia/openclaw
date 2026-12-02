@@ -44,9 +44,6 @@ export function resolveSessionSnoozeError(
   if (entry.archivedAt !== undefined) {
     return invalid("cannot snooze an archived session; restore it first").error;
   }
-  if (!isPinnableSessionEntry(storeKey, entry)) {
-    return invalid("cannot snooze a child session; snooze its parent session instead").error;
-  }
   if (!(until > now)) {
     return invalid("snooze wake time must be in the future").error;
   }
@@ -95,8 +92,6 @@ export function applySessionPatchLifecycleFlags(params: {
   const pinnable = isPinnableSessionEntry(storeKey, next);
   if (!pinnable) {
     delete next.pinnedAt;
-    delete next.snoozedUntil;
-    delete next.snoozedAt;
   }
   if ("snoozedUntil" in patch) {
     const snoozedUntil = patch.snoozedUntil;

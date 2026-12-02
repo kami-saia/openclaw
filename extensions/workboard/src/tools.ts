@@ -247,6 +247,7 @@ const toolSchemas = {
 export function createWorkboardTools(params: {
   context?: OpenClawPluginToolContext;
   store: WorkboardStore;
+  gateway?: Parameters<typeof createWorkboardOrchestrationTools>[0]["gateway"];
 }): AnyAgentTool[] {
   const { store } = params;
   const ownerId = contextOwner(params.context);
@@ -500,7 +501,7 @@ export function createWorkboardTools(params: {
         return store.update(id, patch);
       }),
     },
-    ...createWorkboardOrchestrationTools({ store, ownerId, runId }),
+    ...createWorkboardOrchestrationTools({ store, ownerId, runId, gateway: params.gateway }),
   ];
   for (const tool of tools) {
     const execute = tool.execute;

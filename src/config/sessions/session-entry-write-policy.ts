@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { getChildLogger } from "../../logging/logger.js";
 import { isSubagentSessionKey } from "../../routing/session-key.js";
 import { isIncognitoSessionKey } from "../../shared/incognito-session-key.js";
-import { preserveSessionDelegatedOperatorSource } from "./session-entry-lineage.js";
+import { preserveSessionDelegationConstraints } from "./session-entry-lineage.js";
 import { preserveCreationStamp } from "./session-entry-provenance.js";
 import type { InternalSessionEntry as SessionEntry } from "./types.js";
 
@@ -18,16 +18,14 @@ export function applySessionEntryWritePolicy(
     providerReviewMutation?: boolean;
     independenceMutation?: boolean;
     shellCallMutation?: boolean;
+    authoringPresentationMutation?: boolean;
     profileInvolvement?: SessionEntry["profileInvolvement"];
     previousEntry?: SessionEntry | null;
     consumePendingReset?: boolean;
     preserveVisibility?: boolean;
   },
 ): { entry: SessionEntry; previousEntry: SessionEntry | undefined } {
-  let normalizedEntry = preserveSessionDelegatedOperatorSource(
-    initialEntry,
-    canonicalPreviousEntry,
-  );
+  let normalizedEntry = preserveSessionDelegationConstraints(initialEntry, canonicalPreviousEntry);
   if (
     canonicalPreviousEntry?.sessionId !== normalizedEntry.sessionId ||
     canonicalPreviousEntry.lifecycleRevision !== normalizedEntry.lifecycleRevision ||
@@ -84,11 +82,19 @@ export function applySessionEntryWritePolicy(
       };
     }
   }
-  if (
+  const sameSession =
     canonicalPreviousEntry?.sessionId === normalizedEntry.sessionId &&
-    canonicalPreviousEntry.lifecycleRevision === normalizedEntry.lifecycleRevision &&
-    canonicalPreviousEntry.compactionQualityDegraded
-  ) {
+    canonicalPreviousEntry.lifecycleRevision === normalizedEntry.lifecycleRevision;
+  // Archive keeps the catalog for restore. Only the admitted writer can change it.
+  if (!sameSession || normalizedEntry.incognito) {
+    delete normalizedEntry.skillLibraryAuthoringPresentation;
+  } else if (!options.authoringPresentationMutation || normalizedEntry.archivedAt !== undefined) {
+    const previous = canonicalPreviousEntry.skillLibraryAuthoringPresentation;
+    if (normalizedEntry.skillLibraryAuthoringPresentation !== previous) {
+      normalizedEntry = { ...normalizedEntry, skillLibraryAuthoringPresentation: previous };
+    }
+  }
+  if (sameSession && canonicalPreviousEntry.compactionQualityDegraded) {
     normalizedEntry = { ...normalizedEntry, compactionQualityDegraded: true };
   }
   if (!options.providerReviewMutation && !options.allowStoredAliases) {
