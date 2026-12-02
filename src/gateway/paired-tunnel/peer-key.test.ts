@@ -9,7 +9,7 @@ const IROH_KEY = /^iroh:[0-9a-f]{64}$/;
 describe("paired-tunnel peer keys", () => {
   it("maps a device key to the iroh form of its raw Ed25519 bytes, PEM or base64url", () => {
     const { publicKey } = generateKeyPairSync("ed25519");
-    const pem = publicKey.export({ type: "spki", format: "pem" }).toString();
+    const pem = publicKey.export({ type: "spki", format: "pem" });
     const raw = publicKey.export({ type: "spki", format: "der" }).subarray(-32);
     const expected = `iroh:${raw.toString("hex")}`;
     expect(devicePeerKey(raw.toString("base64url"))).toBe(expected);

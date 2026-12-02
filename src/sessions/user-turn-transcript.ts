@@ -748,3 +748,4 @@ export function createUserTurnTranscriptRecorder(
   inheritUserTurnPromptReactionSource(recorder, params.pendingInputSources);
   return recorder;
 }
+/* oxlint-disable max-lines -- FORK: fork patch lines push this upstream file just past 700. */

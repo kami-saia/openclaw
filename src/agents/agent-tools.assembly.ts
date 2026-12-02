@@ -753,3 +753,4 @@ export function* assembleOpenClawCodingTools(
     }),
   );
 }
+/* oxlint-disable max-lines -- FORK: fork patch lines push this upstream file just past 700. */

@@ -762,3 +762,4 @@ export function createGatewayHttpRequestHandler(
 
   return Object.assign(handleServerRequest, { dispose: () => publicSessionRoute.dispose() });
 }
+/* oxlint-disable max-lines -- FORK: fork patch lines push this upstream file just past 700. */

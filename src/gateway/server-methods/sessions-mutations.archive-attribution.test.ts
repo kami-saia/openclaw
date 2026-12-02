@@ -299,9 +299,12 @@ it("preserves a grandchild through hidden runs when its persistent ancestor beco
     operation.complete();
     const current = {
       ...patch,
-      expectedSidebarAncestors: ancestors.map((ancestor) =>
-        ancestor.key === child ? { ...ancestor, expectedCreatedIndependently: true } : ancestor,
-      ),
+      expectedSidebarAncestors: ancestors.map((ancestor) => {
+        if (ancestor.key !== child) {
+          return ancestor;
+        }
+        return Object.assign({}, ancestor, { expectedCreatedIndependently: true });
+      }),
     };
     expect((await invokePatchSession(current))[0]?.[0]).toBe(true);
     expect(readSession(grandchild)?.archivedAt).toEqual(expect.any(Number));

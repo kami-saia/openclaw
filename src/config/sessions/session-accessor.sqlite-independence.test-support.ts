@@ -1,7 +1,9 @@
 import { runOpenClawAgentWriteTransaction } from "../../state/openclaw-agent-db.js";
 import type { SessionAccessScope } from "./session-accessor.sqlite-contract.js";
-import { writeSessionEntry } from "./session-accessor.sqlite-entry-store.js";
-import { readSessionIdentitySnapshot } from "./session-accessor.sqlite-entry-store.js";
+import {
+  readSessionIdentitySnapshot,
+  writeSessionEntry,
+} from "./session-accessor.sqlite-entry-store.js";
 import { prepareSessionIdentityPublication } from "./session-accessor.sqlite-identity.js";
 import { resolveSqliteScope, toDatabaseOptions } from "./session-accessor.sqlite-scope.js";
 import { collectSessionEntryLookupKeys } from "./store-entry.js";

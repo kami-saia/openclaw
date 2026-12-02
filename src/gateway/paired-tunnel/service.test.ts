@@ -117,7 +117,7 @@ describe("resolvePairedTunnelAdmission", () => {
         devicePeerKey(RAW_A),
         await deriveBootstrapPeerKey("live", SERVER_KEY),
         await deriveBootstrapPeerKey("later", SERVER_KEY),
-      ].toSorted(),
+      ].toSorted((a, b) => a.localeCompare(b)),
     );
     expect(result.nextExpiryMs).toBe(5_000);
   });
@@ -210,7 +210,7 @@ describe("paired tunnel service", () => {
     h.state.paired = [device(RAW_A)];
     h.change();
     await vi.advanceTimersByTimeAsync(0);
-    expect(h.pushes.at(-1)?.admitted).toEqual([boot, devicePeerKey(RAW_A)].toSorted());
+    expect(h.pushes.at(-1)?.admitted).toEqual([boot, devicePeerKey(RAW_A)].toSorted((a, b) => a.localeCompare(b)));
     // An unrelated change inside the window must not restart the grace.
     h.setClock(1_000 + CONSUMED_SETUP_CODE_GRACE_MS / 2);
     h.change();
