@@ -284,7 +284,7 @@ export function normalizeAutomation(
   const strings = (key: "skills" | "createdCardIds", name: string, limit = 80) =>
     Object.hasOwn(record, key) ? normalizeStringList(record[key], name, limit) : fallback[key];
   const next = {
-    tenant: normalizeBoundedString(record.tenant, fallback.tenant, 80, "tenant"),
+    tenant: normalizeBoundedString(record.tenant, fallback.tenant, 240, "tenant"),
     boardId: Object.hasOwn(record, "boardId")
       ? normalizeBoardId(record.boardId, fallback.boardId)
       : fallback.boardId,

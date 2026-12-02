@@ -2,6 +2,7 @@ import type {
   WorkboardBoardMetadata,
   WorkboardBoardSummary,
   WorkboardCard,
+  WorkboardProof,
   WorkboardCardCursor,
   WorkboardChange,
   WorkboardListResult,
@@ -22,7 +23,7 @@ import type {
   WorkboardWriteAuthority,
 } from "./persistence-types.js";
 import { normalizeBoardMetadata } from "./store-board-normalizers.js";
-import { compareCards } from "./store-card-helpers.js";
+import { cardBoardId, compareCards } from "./store-card-helpers.js";
 import type { WorkboardBoardInput, WorkboardListOptions } from "./store-inputs.js";
 import { normalizeBoardId, normalizeBoardIdRequired } from "./store-normalizers.js";
 import { readCards } from "./store-read.js";
@@ -276,4 +277,35 @@ export class WorkboardBoardStore extends WorkboardStoreRuntime {
       return { deleted: await this.boardStore.delete(boardId) };
     });
   }
+
+  protected async boardRequiresDoneProof(card: WorkboardCard): Promise<boolean> {
+    const board = (await this.boardStore.lookup(cardBoardId(card)))?.board;
+    return board?.orchestration?.requireDoneProof === true;
+  }
+
+  /** Boards with `orchestration.requireDoneProof` accept done only with usable proof. */
+  protected async assertDoneProofAllowed(
+    card: WorkboardCard,
+    previousStatus?: WorkboardCard["status"],
+  ): Promise<void> {
+    if (card.status !== "done" || previousStatus === "done") {
+      return;
+    }
+    if ((card.metadata?.proof ?? []).some(isUsableDoneProof)) {
+      return;
+    }
+    if (await this.boardRequiresDoneProof(card)) {
+      throw new Error(
+        `board ${cardBoardId(card)} requires proof before done: use workboard_complete with proof (label, command, url or note).`,
+      );
+    }
+  }
+}
+
+function isUsableDoneProof(proof: WorkboardProof): boolean {
+  return (
+    proof.status !== "failed" &&
+    proof.status !== "skipped" &&
+    Boolean(proof.label || proof.command || proof.url || proof.note)
+  );
 }

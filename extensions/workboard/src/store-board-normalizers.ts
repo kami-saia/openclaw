@@ -117,7 +117,12 @@ function normalizeOrchestration(
     120,
     "orchestrator profile",
   );
+  const requireDoneProof =
+    typeof record.requireDoneProof === "boolean"
+      ? record.requireDoneProof
+      : fallback?.requireDoneProof;
   const next: WorkboardOrchestrationSettings = {
+    ...(requireDoneProof !== undefined ? { requireDoneProof } : {}),
     ...(autoDecompose !== undefined ? { autoDecompose } : {}),
     ...(autoDecomposePerDispatch ? { autoDecomposePerDispatch } : {}),
     ...(maxActivePerOwner ? { maxActivePerOwner } : {}),

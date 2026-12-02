@@ -12,6 +12,7 @@ import {
   readWorkboardLifecycleSessions,
   syncWorkboardSubagentEnded,
 } from "./src/lifecycle-sync.js";
+import { createLedgerSessionContext } from "./src/session-context.js";
 import { createWorkboardSessionsBoardService } from "./src/sessions-board.js";
 import { resolveWorkboardSqliteWorkerModuleUrl } from "./src/sqlite-store-paths.js";
 import { registerWorkboardStoreLifecycle } from "./src/store-lifecycle.js";
@@ -202,6 +203,29 @@ export default definePluginEntry({
         });
       }),
     );
+    const ledgerContext = createLedgerSessionContext(store);
+    api.on("before_dispatch", (event, ctx) => {
+      ledgerContext.recordReply(ctx.sessionKey ?? event.sessionKey, event.replyToId);
+      return undefined;
+    });
+    api.on("before_prompt_build", async (_event, ctx) => {
+      try {
+        const ledger = await store.runOperation(() =>
+          ledgerContext.buildTurnContext(ctx.sessionKey),
+        );
+        if (!ledger) {
+          return undefined;
+        }
+        return {
+          appendSystemContext: ledger.rules,
+          ...(ledger.context ? { appendContext: ledger.context } : {}),
+        };
+      } catch (error) {
+        api.logger.warn?.(`workboard ledger context skipped: ${String(error)}`);
+        return undefined;
+      }
+    });
+
     api.agent.events.registerAgentEventSubscription({
       id: "workboard-run-settlement",
       streams: ["lifecycle"],

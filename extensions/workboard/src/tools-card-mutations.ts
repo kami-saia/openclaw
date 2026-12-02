@@ -27,7 +27,8 @@ export function createWorkboardCardMutations(
     if (claim && claim.ownerId !== ownerId && !safeEqualSecret(token, claim.token)) {
       throw new Error(`card is claimed by ${claim.ownerId ?? "another agent"}.`);
     }
-    if (requireClaim && !claim) {
+    // Ledger-style ownership: the card's tenant is its owner and may complete it unclaimed.
+    if (requireClaim && !claim && card.metadata?.automation?.tenant !== ownerId) {
       throw new Error("card must be claimed before lifecycle completion.");
     }
     return { record, id: card.id, scope: { ownerId, token, runId } };

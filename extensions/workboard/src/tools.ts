@@ -8,6 +8,7 @@ import { resolveIntegerOption } from "openclaw/plugin-sdk/number-runtime";
 import type { AnyAgentTool, OpenClawPluginToolContext } from "openclaw/plugin-sdk/plugin-entry";
 import { Type } from "typebox";
 import { redactClaimToken } from "./card-redaction.js";
+import { ledgerOwnerKey } from "./session-context.js";
 import { normalizeCappedStringList } from "./store-string-lists.js";
 import type { WorkboardStore } from "./store.js";
 import {
@@ -20,7 +21,10 @@ import {
 import { createWorkboardOrchestrationTools } from "./tools-orchestration.js";
 
 function contextOwner(ctx: OpenClawPluginToolContext | undefined): string {
-  return ctx?.agentId || ctx?.sessionKey || ctx?.sessionId || "agent";
+  // Cron runs act as their stable job key so claims and tenant ownership survive across runs.
+  return (
+    ledgerOwnerKey(ctx?.sessionKey) || ctx?.sessionKey || ctx?.agentId || ctx?.sessionId || "agent"
+  );
 }
 
 function summarizeCard(card: WorkboardCard) {
@@ -94,7 +98,14 @@ const toolSchemas = {
     agentId: Type.Optional(Type.String({ description: "Assigned agent id." })),
     parents: Type.Optional(Type.Array(Type.String(), { description: "Parent card ids." })),
     token: Type.Optional(Type.String({ description: "Claim token for claimed parent cards." })),
-    tenant: Type.Optional(Type.String({ description: "Soft tenant namespace." })),
+    tenant: Type.Optional(
+      Type.String({
+        description: "Soft tenant namespace; on the ledger board, the owner session key.",
+      }),
+    ),
+    sourceUrl: Type.Optional(
+      Type.String({ description: "Source link or message id the card came from." }),
+    ),
     boardId: Type.Optional(Type.String({ description: "Soft board namespace." })),
     createdByCardId: Type.Optional(
       Type.String({ description: "Parent card that created this card." }),
@@ -212,6 +223,16 @@ const toolSchemas = {
     id: cardIdField(),
     token: claimTokenField(),
     reason: Type.Optional(Type.String({ description: "Blocker summary." })),
+  }),
+  update: strictObject({
+    id: cardIdField(),
+    token: claimTokenField("Claim token for claimed cards."),
+    title: Type.Optional(Type.String({ description: "Card title." })),
+    notes: Type.Optional(Type.String({ description: "Card notes." })),
+    priority: Type.Optional(Type.String({ description: "low, normal, high, or urgent." })),
+    labels: Type.Optional(Type.Array(Type.String(), { description: "Card labels." })),
+    tenant: Type.Optional(Type.String({ description: "Soft tenant namespace (owner)." })),
+    sourceUrl: Type.Optional(Type.String({ description: "Source link or message id." })),
   }),
   move: strictObject({
     id: cardIdField(),
@@ -462,6 +483,22 @@ export function createWorkboardTools(params: {
       execute: scopedCardMutation((id, record, scope) =>
         store.move(id, record.status, undefined, scope),
       ),
+    },
+    {
+      name: "workboard_update",
+      label: "Workboard Update",
+      description:
+        "Edit card fields (title, notes, priority, labels, tenant, sourceUrl). Status changes use workboard_move or workboard_complete.",
+      parameters: toolSchemas.update,
+      execute: scopedCardMutation((id, record) => {
+        const patch: Record<string, unknown> = {};
+        for (const key of ["title", "notes", "priority", "labels", "tenant", "sourceUrl"]) {
+          if (record[key] !== undefined) {
+            patch[key] = record[key];
+          }
+        }
+        return store.update(id, patch);
+      }),
     },
     ...createWorkboardOrchestrationTools({ store, ownerId, runId }),
   ];

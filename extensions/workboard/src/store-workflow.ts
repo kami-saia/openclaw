@@ -551,7 +551,9 @@ export class WorkboardWorkflowStore extends WorkboardPromoteStore {
         );
       }
       const summary = normalizeBoundedString(input.summary, undefined, 2000, "decompose summary");
-      const completeParent = input.completeParent !== false;
+      // Proof-gated boards keep the parent open: a child manifest is not proof of done.
+      const completeParent =
+        input.completeParent !== false && !(await this.boardRequiresDoneProof(parent));
       const updatedParent = completeParent
         ? await this.completeDirect(
             parent.id,

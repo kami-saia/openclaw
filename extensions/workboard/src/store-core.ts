@@ -13,6 +13,7 @@ import { definedFields } from "../record-fields.js";
 import type { PersistedWorkboardCard } from "./persistence-types.js";
 import { normalizeAutomationPatch, normalizeCardAutomation } from "./store-automation.js";
 import { WorkboardBoardStore } from "./store-boards.js";
+import { WorkboardCardConflictError } from "./store-card-conflict.js";
 import {
   assertCanMutateClaimedCard,
   cardBoardId,
@@ -384,6 +385,7 @@ export class WorkboardCoreStore extends WorkboardBoardStore {
       ...(completedAt ? { completedAt } : {}),
       ...(!metadataIsEmpty(syncedMetadata) ? { metadata: syncedMetadata } : {}),
     };
+    await this.assertDoneProofAllowed(card);
     if (options.insertIfAbsent) {
       const inserted = await this.store.registerIfAbsent(card.id, { version: 1, card });
       if (!inserted) {
@@ -594,6 +596,7 @@ export class WorkboardCoreStore extends WorkboardBoardStore {
     if (options.enforceStatusHolds && effectivePatch.status !== undefined) {
       await this.assertActiveStatusAllowed(existing, next, now);
     }
+    await this.assertDoneProofAllowed(next, existing.status);
     if (status !== "done") {
       delete next.completedAt;
     }
@@ -891,10 +894,4 @@ export class WorkboardCoreStore extends WorkboardBoardStore {
   }
 }
 
-export class WorkboardCardConflictError extends Error {
-  constructor(readonly current: WorkboardCard) {
-    super("Card changed while you were editing. Review the latest values and retry.");
-    this.name = "WorkboardCardConflictError";
-  }
-}
 /* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

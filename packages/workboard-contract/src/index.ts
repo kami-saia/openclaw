@@ -383,6 +383,8 @@ export type WorkboardOrchestrationSettings = {
   maxActivePerOwner?: number;
   defaultAssignee?: string;
   orchestratorProfile?: string;
+  /** Moving a card to done requires at least one proof entry. */
+  requireDoneProof?: boolean;
 };
 
 export type WorkboardNotificationSubscription = {

@@ -61,6 +61,9 @@ const toolSchemas = {
         orchestratorProfile: Type.Optional(
           Type.String({ description: "Orchestrator profile id." }),
         ),
+        requireDoneProof: Type.Optional(
+          Type.Boolean({ description: "Reject moves to done unless the card has proof." }),
+        ),
       }),
     ),
   }),
