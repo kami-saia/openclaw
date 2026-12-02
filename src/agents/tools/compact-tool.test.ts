@@ -6,7 +6,12 @@ import { DEFAULT_COMPACTION_SETTINGS } from "../../../packages/agent-core/src/ha
 import type { OpenClawConfig } from "../../config/config.js";
 import type { AgentMessage } from "../runtime/index.js";
 import type { SessionEntry, SessionManager } from "../sessions/index.js";
-import { createCompactTool } from "./compact-tool.js";
+import type { AnyAgentTool } from "./common.js";
+import {
+  appendCompactTool,
+  createCompactTool,
+  resolveCompactWorkspaceDir,
+} from "./compact-tool.js";
 
 const KEY = "agent:test:compact";
 
@@ -330,6 +335,39 @@ describe("compact-tool", () => {
       const { text } = await run(tool!, { summary: "s" });
       expect(text).toContain("prep exploded");
       expect(managed.compactions).toHaveLength(0);
+    });
+  });
+
+  describe("appendCompactTool (finalize hook)", () => {
+    const cfgWith = (workspace: string) =>
+      ({
+        agents: {
+          defaults: { compaction: { mode: "agent" } },
+          entries: { test: { id: "test", workspace } },
+        },
+      }) as unknown as OpenClawConfig;
+
+    it("falls back to the session agent's configured workspace like the tool factory", () => {
+      expect(
+        resolveCompactWorkspaceDir({ runSessionKey: KEY, config: cfgWith(workspaceDir) }),
+      ).toBe(workspaceDir);
+      expect(
+        resolveCompactWorkspaceDir({
+          workspaceDir: "/tmp/explicit",
+          config: cfgWith(workspaceDir),
+        }),
+      ).toBe("/tmp/explicit");
+      expect(resolveCompactWorkspaceDir(undefined)).toBe(process.cwd());
+    });
+
+    it("never duplicates an existing compact tool and stays off outside agent mode", () => {
+      const tools: AnyAgentTool[] = [];
+      appendCompactTool(tools, { config: cfgWith(workspaceDir) });
+      appendCompactTool(tools, { config: cfgWith(workspaceDir) });
+      expect(tools).toHaveLength(1);
+      const off: AnyAgentTool[] = [];
+      appendCompactTool(off, { config: {} as OpenClawConfig });
+      expect(off).toHaveLength(0);
     });
   });
 });

@@ -29,6 +29,7 @@ import {
 import { incrementCompactionCount } from "../../auto-reply/reply/session-updates.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
+import { resolveAgentWorkspaceDir, resolveSessionAgentIds } from "../agent-scope.js";
 import { resolveUserTimezone } from "../date-time.js";
 // FORK: upstream dropped the runtime-index re-export of prepareCompaction; import it from agent-core directly.
 import type {
@@ -38,6 +39,7 @@ import type {
   SessionTreeEntry,
 } from "../runtime/index.js";
 import type { SessionManager } from "../sessions/index.js";
+import { resolveWorkspaceRoot } from "../workspace-dir.js";
 import type { AnyAgentTool } from "./common.js";
 
 const log = createSubsystemLogger("agent-compaction");
@@ -327,16 +329,47 @@ export function compactToolRuntimeOptions(
 }
 
 /**
+ * FORK: same workspace resolution as `createOpenClawTools`: explicit dir, else the
+ * session agent's configured workspace, else cwd. Dropping the fallback sends the
+ * compaction journal append to the wrong place.
+ */
+export function resolveCompactWorkspaceDir(
+  options:
+    | {
+        workspaceDir?: string;
+        config?: OpenClawConfig;
+        runSessionKey?: string;
+        agentSessionKey?: string;
+        requesterAgentIdOverride?: string;
+      }
+    | undefined,
+): string {
+  const config = options?.config;
+  if (options?.workspaceDir || !config) {
+    return resolveWorkspaceRoot(options?.workspaceDir);
+  }
+  const { sessionAgentId } = resolveSessionAgentIds({
+    sessionKey: options.runSessionKey ?? options.agentSessionKey,
+    config,
+    agentId: options.requesterAgentIdOverride,
+  });
+  return resolveWorkspaceRoot(resolveAgentWorkspaceDir(config, sessionAgentId));
+}
+
+/**
  * FORK: append the `compact` tool to an OpenClaw tool list before final policy,
  * so the upstream factory stays untouched. No-op unless compaction.mode=agent.
  */
 export function appendCompactTool(
   tools: AnyAgentTool[],
   options:
-    | (Parameters<typeof createCompactToolFromOptions>[0] & { workspaceDir?: string })
+    | (Parameters<typeof createCompactToolFromOptions>[0] & {
+        workspaceDir?: string;
+        requesterAgentIdOverride?: string;
+      })
     | undefined,
 ): void {
-  const tool = createCompactToolFromOptions(options, options?.workspaceDir);
+  const tool = createCompactToolFromOptions(options, resolveCompactWorkspaceDir(options));
   if (tool && !tools.some((existing) => existing.name === tool.name)) {
     tools.push(tool);
   }
