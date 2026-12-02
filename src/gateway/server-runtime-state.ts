@@ -39,6 +39,7 @@ import { bindGatewayControlUiIngressHost } from "./remote-control-ui-ingress-hos
 import { MAX_PREAUTH_PAYLOAD_BYTES } from "./server-constants.js";
 import type { ControlUiRootState } from "./server-control-ui-root.js";
 import { attachGatewayUpgradeHandler } from "./server-http-upgrades.js";
+import { withVoiceStreamRoute } from "./server-http-voice-stream.js";
 import { createGatewayHttpServer, getGatewayHttpRequestHandler } from "./server-http.js";
 import type { GatewayRequestContext } from "./server-methods/types.js";
 import type { HookClientIpConfig, HooksRequestHandler } from "./server/hooks-request-handler.js";
@@ -357,7 +358,7 @@ export async function createGatewayHttpTransport(params: {
       openAiChatCompletionsEnabled: params.openAiChatCompletionsEnabled,
       openResponsesEnabled: params.openResponsesEnabled,
       handleWatchNodeRequest: params.handleWatchNodeRequest,
-      handleHooksRequest,
+      handleHooksRequest: withVoiceStreamRoute(handleHooksRequest, loadRuntimeConfig), // FORK
       handleMcpOAuthCallbackRequest,
       handlePluginRequest,
       shouldEnforcePluginGatewayAuth,

@@ -25,10 +25,7 @@ import {
   extractToolResultText,
 } from "../providers/tool-result-text.js";
 import { shortHash } from "../utils/hash.js";
-import {
-  prepareSystemPrompt,
-  splitSystemPromptIdentityBoundary,
-} from "../utils/system-prompt-cache-boundary.js";
+import { prepareSystemPrompt } from "../utils/system-prompt-cache-boundary.js";
 import { parseOpenAIResponsesTextSignature } from "../utils/text-signature.js";
 import { anchorRuntimeContextCarriers } from "./openai-responses-carrier-anchoring.js";
 import {
@@ -49,6 +46,7 @@ import {
   type ReplayableResponseReasoningItem,
 } from "./openai-responses-contracts.js";
 import { supportsNativeOpenAIResponsesEndpoint } from "./openai-responses-endpoint.js";
+import { identitySplitInput } from "./openai-responses-identity-split.js";
 import { createResponsesInputReplay } from "./openai-responses-input-replay.js";
 import {
   normalizeOpenAIResponsesReasoningReplayItem,
@@ -370,32 +368,9 @@ function convertResponsesMessagesWithStyle(
         : replayPlan.compaction,
     );
   }
-  // FORK: when the route exposes a role hierarchy, send the constitutive identity
-  // half at `system` and operational guidance at `developer`, so the model reads
-  // precedence structurally instead of inferring it from prose. Routes without the
-  // hierarchy fall through to upstream's single (cached) instruction message.
-  const identitySplit =
-    (options?.includeSystemPrompt ?? true) &&
-    context.systemPrompt &&
-    instructionRole === "developer"
-      ? splitSystemPromptIdentityBoundary(context.systemPrompt)
-      : undefined;
+  const identitySplit = identitySplitInput(context.systemPrompt, options, instructionRole); // FORK
   if (identitySplit) {
-    const input = (["system", "developer"] as const).map((role) => ({
-      type: "message" as const,
-      role,
-      content: [
-        {
-          type: "input_text" as const,
-          text: prepareSystemPrompt(
-            role === "system" ? identitySplit.identity : identitySplit.operational,
-          ).instructions,
-        },
-      ],
-      [RESPONSES_SYSTEM_PROMPT]: true,
-    }));
-    // OpenAI drops input before its checkpoint. Compatible endpoints expect the prompt first.
-    messages.splice(nativeOpenAI ? messages.length : 0, 0, ...input);
+    messages.splice(nativeOpenAI ? messages.length : 0, 0, ...identitySplit);
   } else if ((options?.includeSystemPrompt ?? true) && context.systemPrompt) {
     const prompt = prepareSystemPrompt(context.systemPrompt, context.preparedSystemPrompt);
     const owner = options?.mutableInput ? undefined : immutable;
@@ -765,4 +740,3 @@ export function convertProviderResponsesMessages<TApi extends Api>(
     "provider",
   );
 }
-/* oxlint-disable max-lines -- FORK: identity/developer split pushes this upstream file just past 700. */

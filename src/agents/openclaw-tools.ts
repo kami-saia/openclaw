@@ -59,8 +59,6 @@ import { createAgentsListTool } from "./tools/agents-list-tool.js";
 import { createAskUserTool } from "./tools/ask-user-tool.js";
 import { createChannelQuestionPromptDelivery } from "./tools/channel-question-prompt-delivery.js";
 import type { AnyAgentTool } from "./tools/common.js";
-// FORK: agent-driven compaction tool (restored; see compact-tool.ts header).
-import { createCompactTool } from "./tools/compact-tool.js";
 import { createComputerTool } from "./tools/computer-tool.js";
 import { createHostedConversationTools } from "./tools/conversation-tools.js";
 import { createCronTool } from "./tools/cron-tool.js";
@@ -402,18 +400,6 @@ function* createOpenClawToolsSteps(
           workspaceDir,
         },
       })[0] ?? null);
-  // FORK: prefer the live run session key over the sandbox/policy key — the
-  // transcript is stored under the routed live run key.
-  const compactTool = createCompactTool({
-    sessionKey: options?.runSessionKey ?? options?.agentSessionKey,
-    sessionId: options?.sessionId,
-    config: resolvedConfig,
-    workspaceDir,
-    getSessionManager: options?.getSessionManager,
-    getSessionStoreContext: options?.getSessionStoreContext,
-    updateAgentMessagesAfterCompaction: options?.updateAgentMessagesAfterCompaction,
-    withSessionWriteLock: options?.withSessionWriteLock,
-  });
   options?.recordToolPrepStage?.("openclaw-tools:message-tool");
   const nodesToolBase = createNodesTool({
     ...options,
@@ -586,8 +572,6 @@ function* createOpenClawToolsSteps(
           presenters: widgetPresenters,
           presenterContext: widgetPresenterContext,
         }),
-    // FORK: agent-driven in-session compaction tool (null unless compaction.mode=agent).
-    compactTool,
     createDecisionTool(sessionAgentId, options),
     createTtsTool({ ...options, agentId: sessionAgentId }),
     options?.githubPublicationAvailable !== undefined
@@ -740,4 +724,3 @@ function* createOpenClawToolsSteps(
     gatewayCallerAccountId,
   });
 }
-/* oxlint-disable max-lines -- FORK: fork patch lines push this upstream file just past 700. */

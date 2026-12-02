@@ -14,6 +14,7 @@ import {
 } from "./agent-turn.js";
 import type { SystemAgentApprovalClassifier } from "./approval-intent.js";
 import type { SystemAgentAssistantTurn } from "./assistant.js";
+import * as fork from "./chat-engine.fork-approval.js";
 import { SystemAgentChatHistory } from "./chat-history.js";
 import {
   ChatWizardHost,
@@ -82,7 +83,7 @@ export type SystemAgentChatTurnOptions = {
   uiContext?: SystemAgentChatParams["context"];
 };
 
-export type SystemAgentChatEngineOptions = {
+export type SystemAgentChatEngineOptions = fork.SystemAgentChatEngineForkOptions & {
   readonly verifiedInference?: SystemAgentVerifiedInferenceBinding;
   /** Prepare a real inference binding only when conversational work needs it. */
   prepareInference?: () => Promise<SystemAgentVerifiedInferenceBinding>;
@@ -92,8 +93,6 @@ export type SystemAgentChatEngineOptions = {
   classifyApproval?: SystemAgentApprovalClassifier;
   surface?: "cli" | "gateway";
   operatorApprovalOnly?: boolean;
-  // FORK: skip the approval handshake; the agent judges (agents.defaults.systemAgent.trustDelegatedOperatorApproval).
-  trustDelegatedOperatorApproval?: boolean;
   requesterAgentId?: string;
 };
 
@@ -407,7 +406,7 @@ export class SystemAgentChatEngine {
     if (channelHandoff) {
       return "kind" in channelHandoff ? await this.runOperation(channelHandoff) : channelHandoff;
     }
-    if (this.approvalOnlyGate() && this.getPendingOperatorProposal()) {
+    if (fork.approvalOnlyGate(this.options) && this.getPendingOperatorProposal()) {
       return { text: "Approval pending. Human must decide in OpenClaw UI.", action: "none" };
     }
     const configCommand = parseSystemAgentConfigCommand(text);
@@ -421,7 +420,7 @@ export class SystemAgentChatEngine {
       return await this.runOperation(typed);
     }
 
-    const intent = this.approvalOnlyGate()
+    const intent = fork.approvalOnlyGate(this.options)
       ? "other"
       : await this.classifyApprovalIntent(text);
     if (this.pending) {
@@ -444,11 +443,8 @@ export class SystemAgentChatEngine {
       this.inferenceRuntime.session.proposalRef.current = undefined;
       this.inferenceRuntime.session.proposalRef.operation = undefined;
     }
-    return await this.resolveAssistantTurn(
-      text,
-      this.approvalOnlyGate() ? false : intent === "approve",
-      options?.uiContext,
-    );
+    // FORK: intent is already "other" whenever the approval-only gate holds.
+    return await this.resolveAssistantTurn(text, intent === "approve", options?.uiContext);
   }
 
   private async classifyApprovalIntent(text: string): Promise<SystemAgentApprovalIntent> {
@@ -514,11 +510,6 @@ export class SystemAgentChatEngine {
     return reply;
   }
 
-  /** FORK: trusted delegated approval lifts the operator-UI-only approval gate. */
-  private approvalOnlyGate(): boolean {
-    return this.options.operatorApprovalOnly === true && !this.options.trustDelegatedOperatorApproval;
-  }
-
   private async resolveAssistantTurn(
     text: string,
     approvalArmed: boolean,
@@ -539,11 +530,7 @@ export class SystemAgentChatEngine {
         input: loopInput,
         surface: this.options.surface ?? "cli",
         approvalArmed,
-        ...(this.options.operatorApprovalOnly ? { operatorApprovalOnly: true } : {}),
-        // FORK: when trusted, the agent decides for itself; no approval gate.
-        ...(this.options.trustDelegatedOperatorApproval === true
-          ? { approvalGateDisabled: true as const }
-          : {}),
+        ...fork.approvalTurnParams(this.options), // FORK: trusted delegated approval
         session: this.inferenceRuntime.session,
       });
     const requesterAgentId = this.options.requesterAgentId?.trim();
@@ -766,4 +753,3 @@ export class SystemAgentChatEngine {
     return { ...operation, requesterAgentId };
   }
 }
-/* oxlint-disable max-lines -- FORK: fork patch lines push this upstream file just past 700. */

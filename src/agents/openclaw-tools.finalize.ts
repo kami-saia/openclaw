@@ -11,6 +11,7 @@ import { filterToolsByClientCaps } from "./openclaw-tools.client-caps.js";
 import type { OpenClawToolsOptions } from "./openclaw-tools.types.js";
 import { guardScheduledOwnerOnlyTools } from "./scheduled-owner-tool-guard.js";
 import type { AnyAgentTool } from "./tools/common.js";
+import { appendCompactTool } from "./tools/compact-tool.js"; // FORK: agent compaction
 import { createGatewayToolCallerWrapper } from "./tools/gateway-caller-context.js";
 
 /** Apply the final policy before binding caller identity and invocation hooks. */
@@ -22,6 +23,7 @@ export function finalizeOpenClawTools(params: {
   gatewayCallerAccountId: string | undefined;
 }): AnyAgentTool[] {
   const { options, config, hookAgentId, gatewayCallerAccountId } = params;
+  appendCompactTool(params.tools, options); // FORK: null unless compaction.mode=agent
   const allTools = guardScheduledOwnerOnlyTools(
     finalizeAgentToolAvailability(
       applyGatewayToolPolicy(

@@ -584,10 +584,7 @@ export function createUserTurnTranscriptRecorder(
             requestFingerprint: params.pendingInputRequestFingerprint,
             reclaimCancelledSourceTurn: params.reclaimCancelledSourceTurn,
             trackCompletion: params.trackInputCompletion,
-            retryCancelled: options.retryCancelled || params.sessionTurnMutation?.kind === "goal",
-            // FORK(pending-input takeover): goal turns may also reclaim interrupted custody.
-            retryInterrupted:
-              options.retryInterrupted || params.sessionTurnMutation?.kind === "goal",
+            goalRetry: params.sessionTurnMutation?.kind === "goal", // FORK: goal turns retry custody
             replaySourceSessionKeys: params.pendingInputReplaySourceSessionKeys,
             message: projectUserTurnRequesterOrigin(candidate, requesterOrigin),
             onCommitted: adopt,
@@ -748,4 +745,3 @@ export function createUserTurnTranscriptRecorder(
   inheritUserTurnPromptReactionSource(recorder, params.pendingInputSources);
   return recorder;
 }
-/* oxlint-disable max-lines -- FORK: fork patch lines push this upstream file just past 700. */

@@ -260,3 +260,84 @@ export function createCompactTool(options: {
     },
   };
 }
+
+/**
+ * FORK: build the `compact` tool from OpenClaw tool-factory options, so the
+ * upstream factory (`openclaw-tools.ts`) carries a single call instead of the
+ * whole wiring block.
+ */
+export function createCompactToolFromOptions(
+  options:
+    | (Pick<
+        Parameters<typeof createCompactTool>[0],
+        | "sessionId"
+        | "config"
+        | "getSessionManager"
+        | "getSessionStoreContext"
+        | "updateAgentMessagesAfterCompaction"
+        | "withSessionWriteLock"
+      > & { runSessionKey?: string; agentSessionKey?: string })
+    | undefined,
+  workspaceDir: string | undefined,
+) {
+  // Prefer the live run session key over the sandbox/policy key: the
+  // transcript is stored under the routed live run key.
+  return createCompactTool({
+    sessionKey: options?.runSessionKey ?? options?.agentSessionKey,
+    sessionId: options?.sessionId,
+    config: options?.config,
+    workspaceDir,
+    getSessionManager: options?.getSessionManager,
+    getSessionStoreContext: options?.getSessionStoreContext,
+    updateAgentMessagesAfterCompaction: options?.updateAgentMessagesAfterCompaction,
+    withSessionWriteLock: options?.withSessionWriteLock,
+  });
+}
+
+/**
+ * FORK: map the coding-tools `compactToolRuntime` handles onto the
+ * OpenClaw tool-factory options consumed by `createCompactToolFromOptions`.
+ */
+export function compactToolRuntimeOptions(
+  runtime:
+    | {
+        getSessionManager?: () => unknown;
+        getSessionStoreContext?: () => unknown;
+        updateAgentMessagesAfterCompaction?: (toolCallId: string, resultText: string) => void;
+        withSessionWriteLock?: <T>(run: () => Promise<T> | T) => Promise<T>;
+      }
+    | undefined,
+): Pick<
+  Parameters<typeof createCompactTool>[0],
+  | "getSessionManager"
+  | "getSessionStoreContext"
+  | "updateAgentMessagesAfterCompaction"
+  | "withSessionWriteLock"
+> {
+  return {
+    // SAFETY: the coding-tools option type erases these handles to `unknown`;
+    // the embedded attempt supplies the real SessionManager / store context.
+    getSessionManager: runtime?.getSessionManager as () => SessionManager | undefined,
+    getSessionStoreContext: runtime?.getSessionStoreContext as Parameters<
+      typeof createCompactTool
+    >[0]["getSessionStoreContext"],
+    updateAgentMessagesAfterCompaction: runtime?.updateAgentMessagesAfterCompaction,
+    withSessionWriteLock: runtime?.withSessionWriteLock,
+  };
+}
+
+/**
+ * FORK: append the `compact` tool to an OpenClaw tool list before final policy,
+ * so the upstream factory stays untouched. No-op unless compaction.mode=agent.
+ */
+export function appendCompactTool(
+  tools: AnyAgentTool[],
+  options:
+    | (Parameters<typeof createCompactToolFromOptions>[0] & { workspaceDir?: string })
+    | undefined,
+): void {
+  const tool = createCompactToolFromOptions(options, options?.workspaceDir);
+  if (tool && !tools.some((existing) => existing.name === tool.name)) {
+    tools.push(tool);
+  }
+}

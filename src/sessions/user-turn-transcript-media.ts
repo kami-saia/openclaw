@@ -35,11 +35,13 @@ export async function stageUserTurnPendingInput(
     storageTarget?: Parameters<
       NonNullable<UserTurnTranscriptRecorder["stageApproved"]>
     >[0]["storageTarget"];
+    /** FORK(pending-input takeover): goal turns reclaim cancelled AND interrupted custody. */
+    goalRetry?: boolean;
   },
 ): ReturnType<typeof stageSessionPendingInput> {
   using phase = observeDiagnosticsTimelinePhases("persist.stage.runtimeTarget");
   const config = target.config;
-  const { storageTarget, ...stageOptions } = options;
+  const { storageTarget, goalRetry, ...stageOptions } = options;
   const runtimeTarget =
     storageTarget ?? (await resolveSessionTranscriptRuntimeTarget(target, config));
   phase.mark("persist.stage.custody");
@@ -49,6 +51,7 @@ export async function stageUserTurnPendingInput(
       { ...target, ...runtimeTarget },
       {
         ...stageOptions,
+        ...(goalRetry ? { retryCancelled: true, retryInterrupted: true } : {}),
         reattachInputId: replay?.target.inputId ?? options.reattachInputId,
         assertFreshInputCurrent: recorder.assertOriginalInputCommit,
         config,

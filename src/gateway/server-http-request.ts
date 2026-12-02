@@ -60,10 +60,6 @@ import {
   prepareGatewayIngressAttribution,
   readGatewayIngressTransport,
 } from "./ingress-attribution.js";
-import {
-  isVoiceStreamRequestPath,
-  handleVoiceStreamHttpRequest,
-} from "./server-http-voice-stream.js";
 import { isTrustedProxyAddress } from "./net.js";
 import { normalizePluginNodeCapabilityScopedUrl } from "./plugin-node-capability.js";
 import {
@@ -661,10 +657,6 @@ export function createGatewayHttpRequestHandler(
         );
       }
 
-      // FORK: voice-stream route (tts.stream -> node voice.play); must precede the SPA fallback.
-      addRequestStage(isVoiceStreamRequestPath(scopedRequestPath), async () =>
-        handleVoiceStreamHttpRequest(req, res, configSnapshot),
-      );
       addRequestStage(focusDocument, handleStandaloneControlUiRequest, false, "document");
 
       addRequestStage(
@@ -762,4 +754,3 @@ export function createGatewayHttpRequestHandler(
 
   return Object.assign(handleServerRequest, { dispose: () => publicSessionRoute.dispose() });
 }
-/* oxlint-disable max-lines -- FORK: fork patch lines push this upstream file just past 700. */

@@ -87,6 +87,7 @@ import { listsFixedToolSet } from "./tool-search-config.js";
 import { TOOL_SEARCH_CONTROL_TOOL_NAMES } from "./tool-search-protocol.js";
 import { createToolSearchTools, resolveToolSearchConfig } from "./tool-search.js";
 import { AUTOMATIONS_TOOL_NAME } from "./tools/automations-tool-name.js";
+import { compactToolRuntimeOptions } from "./tools/compact-tool.js";
 import { replaceWithEffectiveCronCreatorToolAllowlist } from "./tools/cron-tool-creator-cap.js";
 import { prepareSessionPortalToolAccess } from "./tools/session-portal-target.js";
 
@@ -535,14 +536,7 @@ export function* assembleOpenClawCodingTools(
             disablePluginTools: !includePluginTools,
             wrapBeforeToolCallHook: false,
             ...(cronSelfRemoveOnlyJobId ? { cronSelfRemoveOnlyJobId } : {}),
-            // FORK: agent compaction tool runtime handles.
-            // SAFETY: `never` bridges the fork-only compaction runtime onto upstream's option type.
-            getSessionManager: options?.compactToolRuntime?.getSessionManager as never,
-            // SAFETY: same fork-only compaction runtime bridge as getSessionManager above.
-            getSessionStoreContext: options?.compactToolRuntime?.getSessionStoreContext as never,
-            updateAgentMessagesAfterCompaction:
-              options?.compactToolRuntime?.updateAgentMessagesAfterCompaction,
-            withSessionWriteLock: options?.compactToolRuntime?.withSessionWriteLock,
+            ...compactToolRuntimeOptions(options?.compactToolRuntime), // FORK: compact tool
             inheritedToolAllowlist,
             inheritedToolDenylist,
             delegatedToolDenyFloor,
@@ -753,4 +747,3 @@ export function* assembleOpenClawCodingTools(
     }),
   );
 }
-/* oxlint-disable max-lines -- FORK: fork patch lines push this upstream file just past 700. */
