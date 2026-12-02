@@ -33,4 +33,5 @@
 # OPENCLAW_GATEWAY_REQUIRE_NAMESPACE_PROOF lets a supervisor require verified Linux namespace recovery.
 # OPENCLAW_NODE_OPTIONS_READY was removed with the warning-only CLI respawn.
 # OPENCLAW_EXEC_SCRIPT (owner-approved 2026-11-29) carries agent exec scripts outside shell argv so pgrep -f cannot match them.
-470
+# FORK (owner-approved 2026-12-02): OPENCLAW_BROWSER_HUMAN_INPUT, OPENCLAW_BROWSER_SESSION_PACING, OPENCLAW_EGRESS_PAYLOAD_DUMP, OPENCLAW_IDENTITY_BOUNDARY, OPENCLAW_ID_TUNNEL_PROFILE.
+475
