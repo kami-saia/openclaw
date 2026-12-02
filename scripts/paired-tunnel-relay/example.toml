@@ -1,0 +1,13 @@
+# Python 3.11+; every socket is hardcoded to 127.0.0.1.
+# Reload: validate with --check, then restart paired-tunnel-relay-access.
+listen_port = 18800
+timeout_ms = 1000
+max_inflight = 32
+
+[[gateways]]
+name = "personal"
+port = 18799
+
+[[gateways]]
+name = "work"
+port = 18801

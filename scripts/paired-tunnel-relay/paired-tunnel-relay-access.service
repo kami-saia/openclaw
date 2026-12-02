@@ -1,0 +1,21 @@
+[Unit]
+Description=OpenClaw paired-tunnel relay access router
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -B /opt/openclaw-relay-access/router.py --config /etc/openclaw-relay-access.toml
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=128M
+TasksMax=16
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

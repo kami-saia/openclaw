@@ -36,6 +36,35 @@ describe("startRelayAccessListener", () => {
     expect([denied.status, await denied.text()]).toEqual([403, "false"]);
   });
 
+  it("keeps independent Gateways authoritative when sharing a relay", async () => {
+    const personal = new Set([`iroh:${HEX}`]);
+    const workKey = "cd".repeat(32);
+    const base = await start([...personal]);
+    const work = await startRelayAccessListener({
+      port: 0,
+      service: {
+        status: () => ({ state: "on" }),
+        isRelayPeerAdmitted: (key) => key === `iroh:${workKey}`,
+      },
+    });
+    try {
+      for (const [url, key, status] of [
+        [base, HEX, 200],
+        [base, workKey, 403],
+        [`http://127.0.0.1:${work.port}`, workKey, 200],
+        [`http://127.0.0.1:${work.port}`, HEX, 403],
+      ] as const) {
+        const res = await fetch(url + PAIRED_TUNNEL_RELAY_ACCESS_PATH, {
+          method: "POST",
+          headers: { "x-iroh-endpoint-id": key },
+        });
+        expect([res.status, await res.text()]).toEqual([status, status === 200 ? "true" : "false"]);
+      }
+    } finally {
+      await work.close();
+    }
+  });
+
   it("serves no other path", async () => {
     const base = await start([`iroh:${HEX}`]);
     for (const path of [
