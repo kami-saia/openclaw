@@ -1,5 +1,6 @@
 import os from "node:os";
 import { parsePermissiveBooleanToken } from "./arg-utils.mts";
+import { readProcessMemoryCapacity } from "./process-memory.mts";
 export type VitestHostInfo = {
   cpuCount?: number;
   loadAverage1m?: number;
@@ -71,14 +72,17 @@ export function resolveLocalVitestEnv(
 
 /** @internal Directly tested script implementation detail. */
 export function detectVitestHostInfo() {
+  const memory = readProcessMemoryCapacity({ processResidentMemoryBytes: 0 });
   return {
     cpuCount:
       typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length,
     loadAverage1m: os.loadavg()[0] ?? 0,
     totalMemoryBytes: os.totalmem(),
     freeMemoryBytes: os.freemem(),
-    constrainedMemoryBytes: process.constrainedMemory(),
-    availableMemoryBytes: process.availableMemory(),
+    constrainedMemoryBytes: memory.capacityBytes ?? 0,
+    // Unknown controller usage cannot admit parallel workers. The shared reader subtracts
+    // each ancestor's own competing usage, not just the unconstrained session leaf's.
+    availableMemoryBytes: memory.unresolved || !memory.usageKnown ? 0 : (memory.limitBytes ?? 0),
   };
 }
 

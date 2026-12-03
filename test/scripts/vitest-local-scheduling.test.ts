@@ -37,6 +37,14 @@ it("sizes separately bundled project configs against one host reading", async ()
     vi.spyOn(os, "totalmem").mockReturnValue(512 * GiB),
     vi.spyOn(os, "freemem").mockReturnValue(256 * GiB),
   ];
+  vi.doMock("../../scripts/lib/process-memory.mts", () => ({
+    readProcessMemoryCapacity: () => ({
+      capacityBytes: process.constrainedMemory(),
+      limitBytes: process.availableMemory(),
+      usageKnown: true,
+      unresolved: false,
+    }),
+  }));
   try {
     delete store[snapshotKey];
     vi.resetModules();
@@ -58,12 +66,45 @@ it("sizes separately bundled project configs against one host reading", async ()
     });
     expect(after).toEqual(before);
   } finally {
+    vi.doUnmock("../../scripts/lib/process-memory.mts");
+    vi.resetModules();
     mocks.forEach((mock) => mock.mockRestore());
     if (savedSnapshot) {
       Object.defineProperty(store, snapshotKey, savedSnapshot);
     } else {
       delete store[snapshotKey];
     }
+  }
+});
+
+it("sizes from the shared ancestor budget rather than native leaf memory", async () => {
+  const readMemory = vi.fn(() => ({
+    capacityBytes: 9 * GiB,
+    limitBytes: 3 * GiB,
+    usageKnown: true,
+    unresolved: false,
+  }));
+  vi.doMock("../../scripts/lib/process-memory.mts", () => ({
+    readProcessMemoryCapacity: readMemory,
+  }));
+  try {
+    vi.resetModules();
+    const { detectVitestHostInfo } = await import("../../scripts/lib/vitest-local-scheduling.mts");
+    expect(detectVitestHostInfo()).toMatchObject({
+      constrainedMemoryBytes: 9 * GiB,
+      availableMemoryBytes: 3 * GiB,
+    });
+    expect(readMemory).toHaveBeenCalledWith({ processResidentMemoryBytes: 0 });
+    readMemory.mockReturnValue({
+      capacityBytes: 9 * GiB,
+      limitBytes: 3 * GiB,
+      usageKnown: false,
+      unresolved: false,
+    });
+    expect(detectVitestHostInfo().availableMemoryBytes).toBe(0);
+  } finally {
+    vi.doUnmock("../../scripts/lib/process-memory.mts");
+    vi.resetModules();
   }
 });
 

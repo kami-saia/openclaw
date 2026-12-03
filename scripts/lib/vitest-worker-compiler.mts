@@ -7,6 +7,7 @@ import { runtimeProcessEntrypoints } from "../../src/infra/runtime-process-entry
 import { createFsSafeWindowsHelperAssetPlugin } from "./fs-safe-windows-helper-asset.mts";
 import { createManagedHandoffBuildConfigs } from "./managed-handoff-build-config.mts";
 import { vitestWorkerRuntimeAssets } from "./package-root-modules.mts";
+import { readProcessMemoryCapacity } from "./process-memory.mts";
 import { createPublicSessionCardAssetsPlugin } from "./public-session-card-assets.mts";
 import {
   createPublicSessionLocalesLoader,
@@ -486,13 +487,16 @@ async function compileVitestWorkerArtifacts(
     reportPhase("preserved fixture modules compiled");
   };
   // Serial preparation measured about 3 GiB RSS; leave headroom for both graphs.
+  const memory = readProcessMemoryCapacity({ processResidentMemoryBytes: 0 });
   if (preset === "runtime") {
     await compileShared();
   } else if (
     preset === "full" &&
     cache &&
     !isCiLikeEnv(process.env) &&
-    process.availableMemory() >= 8 * 1024 ** 3
+    !memory.unresolved &&
+    memory.usageKnown &&
+    (memory.limitBytes ?? 0) >= 8 * 1024 ** 3
   ) {
     // CI cache opt-in must not also enable the larger overlapping compiler graphs.
     // These outputs occupy separate subtrees. Join both writers even if one fails.

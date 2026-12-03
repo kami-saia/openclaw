@@ -220,7 +220,7 @@ it.each([0, 1000])("tracks sibling pressure with native leaf limit %i", (leafLim
   const read = mockCgroupFiles(files);
   // The intermediate service controller is unreadable. The next visible ancestor still counts.
   expect(isMemoryPressureHigh()).toBe(false);
-  expect(read).not.toHaveBeenCalledWith(`${parent}/memory.stat`, "utf8");
+  expect(read).toHaveBeenCalledWith(`${parent}/memory.stat`, "utf8");
   files.set(`${parent}/memory.current`, "1799");
   expect(isMemoryPressureHigh()).toBe(false);
   files.set(`${parent}/memory.current`, "1800");
@@ -463,6 +463,121 @@ it("follows the delegated leaf's charge across moves without consulting a second
   expect(nativeAvailable).not.toHaveBeenCalled();
   expect(reads.mock.calls.some(([file]) => String(file).startsWith(`${mount}/pod/`))).toBe(false);
 });
+
+it.each(["/", "/pod"])(
+  "combines an unlimited leaf with each bounded ancestor under mount root %s",
+  (root) => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    delete (process.versions as { bun?: string }).bun;
+    const nativeLimit = vi.spyOn(process, "constrainedMemory").mockReturnValue(0);
+    const nativeAvailable = vi.spyOn(process, "availableMemory").mockReturnValue(12 * GiB);
+    vi.spyOn(os, "freemem").mockReturnValue(12 * GiB);
+    vi.spyOn(os, "totalmem").mockReturnValue(16 * GiB);
+    const mount = "/sys/fs/cgroup";
+    const parent = `${mount}/agent-exec`;
+    const leaf = `${parent}/exec`;
+    const ancestorLimit = 9403629568;
+    const files = new Map([
+      ["/proc/self/cgroup", `0::${root === "/" ? "" : root}/agent-exec/exec`],
+      ["/proc/self/mountinfo", `30 1 0:27 ${root} ${mount} rw - cgroup2 cgroup rw`],
+      [`${leaf}/memory.high`, "max"],
+      [`${leaf}/memory.max`, "max"],
+      [`${parent}/memory.high`, String(ancestorLimit)],
+      [`${parent}/memory.max`, "max"],
+      [`${parent}/memory.current`, String(7 * GiB)],
+      [`${parent}/memory.stat`, `inactive_file ${GiB}`],
+    ]);
+    mockCgroupFiles(files);
+    expect(readProcessMemory()).toEqual({
+      limitBytes: ancestorLimit,
+      availableBytes: ancestorLimit - 6 * GiB,
+    });
+
+    // The minimum headroom can belong to a controller other than the minimum limit.
+    files.set(`${mount}/memory.max`, String(10 * GiB));
+    files.set(`${mount}/memory.current`, String(10 * GiB));
+    files.set(`${mount}/memory.stat`, `inactive_file ${2 * GiB}`);
+    expect(readProcessMemory()).toEqual({
+      limitBytes: ancestorLimit,
+      availableBytes: 2 * GiB,
+    });
+    // The combined ratio is above 20%, but this ancestor itself is exactly 80% used.
+    expect(isMemoryPressureHigh()).toBe(true);
+    expect(nativeLimit).not.toHaveBeenCalled();
+    expect(nativeAvailable).not.toHaveBeenCalled();
+  },
+);
+
+it.each([false, true])(
+  "keeps finite ancestor headroom unknown with obscured current: %s",
+  (obscured) => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    delete (process.versions as { bun?: string }).bun;
+    vi.spyOn(os, "freemem").mockReturnValue(12 * GiB);
+    vi.spyOn(os, "totalmem").mockReturnValue(16 * GiB);
+    const nativeAvailable = vi.spyOn(process, "availableMemory").mockReturnValue(12 * GiB);
+    const mount = "/sys/fs/cgroup";
+    const parent = `${mount}/agent-exec`;
+    const leaf = `${parent}/exec`;
+    const current = `${parent}/memory.current`;
+    const files = new Map([
+      ["/proc/self/cgroup", "0::/agent-exec/exec"],
+      [
+        "/proc/self/mountinfo",
+        `30 1 0:27 / ${mount} rw - cgroup2 cgroup rw` +
+          (obscured ? `\n31 30 0:28 / ${current} ro - tmpfs tmpfs rw` : ""),
+      ],
+      [`${leaf}/memory.high`, "max"],
+      [`${leaf}/memory.max`, "max"],
+      [`${parent}/memory.high`, String(8 * GiB)],
+      [`${parent}/memory.max`, "max"],
+      [`${mount}/memory.max`, String(10 * GiB)],
+      [`${mount}/memory.current`, String(GiB)],
+    ]);
+    if (obscured) {
+      files.set(current, String(GiB));
+    }
+    const reads = mockCgroupFiles(files);
+    expect(readProcessMemory()).toEqual({ limitBytes: 8 * GiB, availableBytes: undefined });
+    if (obscured) {
+      expect(reads).not.toHaveBeenCalledWith(current, "utf8");
+    } else {
+      expect(reads).toHaveBeenCalledWith(current, "utf8");
+    }
+    expect(nativeAvailable).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["", "/memory.current"])(
+  "does not substitute ancestor headroom for an obscured delegated leaf%s",
+  (coveredFile) => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    delete (process.versions as { bun?: string }).bun;
+    vi.spyOn(os, "freemem").mockReturnValue(12 * GiB);
+    vi.spyOn(os, "totalmem").mockReturnValue(16 * GiB);
+    const mount = "/sys/fs/cgroup";
+    const leaf = `${mount}/exec`;
+    mockCgroupFiles(
+      new Map([
+        ["/proc/self/cgroup", "0::/agent-exec/exec"],
+        [
+          "/proc/self/mountinfo",
+          `30 1 0:27 /agent-exec ${mount} rw - cgroup2 cgroup rw\n` +
+            `31 30 0:28 / ${leaf}${coveredFile} ro - tmpfs tmpfs rw`,
+        ],
+        [`${leaf}/memory.max`, String(GiB)],
+        [`${leaf}/memory.high`, "max"],
+        [`${leaf}/memory.current`, "0"],
+        [`${mount}/memory.max`, String(8 * GiB)],
+        [`${mount}/memory.current`, String(GiB)],
+      ]),
+    );
+    expect(readProcessMemory()).toEqual({
+      limitBytes: coveredFile ? GiB : 8 * GiB,
+      availableBytes: undefined,
+    });
+  },
+);
 
 it("keeps libuv's host reading when an ordinary leaf has no memory controller files", () => {
   vi.spyOn(process, "platform", "get").mockReturnValue("linux");
