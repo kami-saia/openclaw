@@ -220,6 +220,44 @@ it.each([
 });
 
 it.each([
+  ["Control UI", { authenticatedControlUi: true as const }, "openclaw-control-ui", "webchat"],
+  ["native app", { authenticatedOperator: true as const }, "openclaw-android", "ui"],
+] as const)(
+  "restores caller scope on a %s dashboard handoff follow-up",
+  (_l, internal, id, mode) => {
+    const client = createClient({ isLocalClient: undefined, ...internal });
+    client.connect.client = { id, mode, version: "test", platform: "test" } as never;
+    const params = createChatParams({
+      client,
+      spawnedBy: "agent:main:parent",
+      isUncontrolledDashboardChild: true,
+    });
+    expect(isDirectGatewayChatUserTurn(params)).toBe(true);
+    expect(resolveGatewayChatCronCreatorAuthorityAdmission(params)).toEqual({
+      runId: "run-local-chat",
+      callerOrigin: { kind: "unknown" },
+      callerScopedCreation: true,
+    });
+  },
+);
+
+it.each([
+  ["unauthenticated native app", {}, "openclaw-android", "ui"],
+  ["native node session", { authenticatedOperator: true as const }, "openclaw-android", "node"],
+  ["authenticated CLI", { authenticatedOperator: true as const }, "cli", "cli"],
+] as const)("keeps a %s outside the dashboard handoff exception", (_l, internal, id, mode) => {
+  const client = createClient({ isLocalClient: undefined, ...internal });
+  client.connect.client = { id, mode, version: "test", platform: "test" } as never;
+  const params = createChatParams({
+    client,
+    spawnedBy: "agent:main:parent",
+    isUncontrolledDashboardChild: true,
+  });
+  expect(isDirectGatewayChatUserTurn(params)).toBe(false);
+  expect(resolveGatewayChatCronCreatorAuthorityAdmission(params)).toBeUndefined();
+});
+
+it.each([
   ["remote Control UI", { controlUiAdmin: true as const }, "openclaw-control-ui", "webchat"],
   ["remote native app", { authenticatedOperator: true as const }, "openclaw-macos", "ui"],
   ["remote CLI", {}, "cli", "cli"],

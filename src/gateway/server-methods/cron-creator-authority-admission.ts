@@ -1,3 +1,4 @@
+import { isNativeAppUiClient } from "../../../packages/gateway-protocol/src/client-info.js";
 import type { TurnGrant } from "../../agents/admitted-run-operator-authority.types.js";
 import { createCronCreatorAuthorityCapability } from "../../agents/cron-creator-authority-context.js";
 import {
@@ -195,11 +196,19 @@ type GatewayChatUserTurn = {
   isDirectExternalUser: boolean;
 };
 
+/** Control UI or a native operator app, authenticated at the handshake; the name grants nothing. */
+function isAuthenticatedOperatorUi(client: GatewayClient | null | undefined): boolean {
+  return (
+    client?.internal?.authenticatedControlUi === true ||
+    (client?.internal?.authenticatedOperator === true && isNativeAppUiClient(client.connect.client))
+  );
+}
+
 function directChatUserSource(params: GatewayChatUserTurn): DirectOperatorAuthorityParams {
-  // A completed spawn is history, not the sender of fresh Control UI input.
+  // A completed spawn is history, not the sender of fresh operator UI input.
   const freshDashboardFollowup =
     params.isUncontrolledDashboardChild &&
-    params.client?.internal?.authenticatedControlUi === true &&
+    isAuthenticatedOperatorUi(params.client) &&
     !params.isIncognito;
   return {
     ...params,

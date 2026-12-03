@@ -33,6 +33,7 @@ import { createChatAbortOps } from "../chat-abort-ops.js";
 import { abortChatRunById, registerChatAbortController } from "../chat-abort.js";
 import { readInProcessSubagentResume } from "../in-process-subagent-resume.js";
 import { prepareGatewayCronCreatorAuthorityAdmission } from "../server-methods/cron-creator-authority-admission.js";
+import { resolveActiveSpawnLineage } from "../session-spawn-lineage.js";
 import { assertParentSubagentResumeSuccessorCurrent } from "../session-subagent-resume.js";
 import { formatForLog } from "../ws-log.js";
 import { createAgentPreacceptRefusal } from "./agent-admission-refusal.js";
@@ -623,7 +624,8 @@ export async function prepareAgentRunDispatch(
       {
         ...params,
         sessionId: params.getAdmittedSessionId(),
-        spawnedBy: params.sessionEntry?.spawnedBy,
+        spawnedBy: resolveActiveSpawnLineage(params.resolvedSessionKey, params.sessionEntry)
+          .spawnedBy,
         inputProvenance: userTurn.inputProvenance,
         grant: capturedOperator.authority?.grant,
       },

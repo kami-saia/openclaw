@@ -16,7 +16,6 @@ import {
   emitDiagnosticsTimelineEvent,
   withDiagnosticsTimelineObserver,
 } from "../../infra/diagnostics-timeline.js";
-import { parseAgentSessionKey } from "../../routing/session-key.js";
 import { isProgressCardRefreshInputProvenance } from "../../sessions/input-provenance.js";
 import { recordSessionCreated } from "../../sessions/session-created.js";
 import type { PersistedUserTurnMessage } from "../../sessions/user-turn-input.types.js";
@@ -32,7 +31,7 @@ import { readQueuedChatInputAdmission } from "../queued-chat-input-admission.js"
 import { chatAbortPendingInputEndCause } from "../server-chat-state.js";
 import { deriveGatewaySessionLifecycleSnapshot } from "../session-lifecycle-projection.js";
 import { recordSessionOperatorSource } from "../session-operator-sources.js";
-import { resolveSessionChildController } from "../session-utils-core.js";
+import { resolveActiveSpawnLineage } from "../session-spawn-lineage.js";
 import { invalidateSkillAuthoringForOtherRequester } from "../skill-library-authoring.js";
 import { finishActiveSteerInput } from "./chat-send-active-steer.js";
 import { startChatDispatch } from "./chat-send-agent-dispatch.js";
@@ -164,12 +163,7 @@ export async function handleChatSendWithStorage(
   const externalAdmissionParams = {
     runId: clientRunId,
     sessionKey,
-    spawnedBy: entry?.spawnedBy,
-    isUncontrolledDashboardChild: Boolean(
-      entry?.spawnedBy &&
-      parseAgentSessionKey(sessionKey)?.rest.startsWith("dashboard:") &&
-      !resolveSessionChildController(sessionKey, entry),
-    ),
+    ...resolveActiveSpawnLineage(sessionKey, entry),
     client,
     inputProvenance: systemInputProvenance,
     grant: admission.operatorAuthority?.grant,
