@@ -197,7 +197,7 @@ export async function startNodeHostMcpManager(
   deps: NodeHostMcpManagerDeps = {},
 ) {
   const [
-    { connectMcpClient, isMcpHttpSessionExpired },
+    { connectMcpClient, isMcpSessionExpired },
     { redactMcpDiagnosticError },
     { createMcpJsonSchemaValidator },
     { resolveMcpTransport },
@@ -563,7 +563,7 @@ export async function startNodeHostMcpManager(
         if (error instanceof McpSdkCompatibilityError) {
           throw error;
         }
-        const sessionExpired = isMcpHttpSessionExpired(session, error);
+        const sessionExpired = isMcpSessionExpired(session, error);
         if (sessionExpired && invalidateCurrent(state, session)) {
           enqueueWork(state, async () => {
             await disposeNodeHostMcpSession(state.serverName, session);

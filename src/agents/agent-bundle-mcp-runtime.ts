@@ -221,7 +221,7 @@ function createServerMcpRuntime(
       return result;
     } catch (error) {
       const {
-        lifecycle: { isMcpHttpSessionExpired },
+        lifecycle: { isMcpSessionExpired },
         errors: {
           isMcpToolParameterHeaderMismatch,
           McpSessionInputRefusalError,
@@ -253,12 +253,12 @@ function createServerMcpRuntime(
         clearServerFailures();
         throw error;
       }
-      // A stateful server uses HTTP 404 to invalidate an expired MCP session.
-      // Reinitialize a fresh client, but never replay a possibly mutating call.
-      const sessionExpired = isMcpHttpSessionExpired(session, error);
-      let recycleReason: "expired HTTP session" | "repeated request timeouts" | undefined;
+      // Expired session (HTTP 404/SSE, or stdio "Session not found"): reinitialize
+      // a fresh client, but never replay a possibly mutating call.
+      const sessionExpired = isMcpSessionExpired(session, error);
+      let recycleReason: string | undefined;
       if (sessionExpired && !requestSignal?.aborted) {
-        recycleReason = "expired HTTP session";
+        recycleReason = `expired ${session.transportType === "stdio" ? "stdio" : "HTTP"} session`;
       } else if (tracksFailureBackoff && !requestSignal?.aborted) {
         const failures = recordServerToolFailure(session, monotonicNow());
         if (requests.didTimeout(error) && failures && failures >= BUNDLE_MCP_FAILURE_THRESHOLD) {
@@ -313,7 +313,7 @@ function createServerMcpRuntime(
         client: { Client, SessionMcpClient },
         catalog: { projectBundleMcpServerCatalog },
         elicitation: { bindMcpClientElicitation },
-        lifecycle: { ensureMcpSessionConnected, isMcpHttpSessionExpired },
+        lifecycle: { ensureMcpSessionConnected, isMcpSessionExpired },
         errors: { isMcpMethodNotFoundError, redactMcpDiagnosticError },
         validator: { createMcpJsonSchemaValidator },
         transport: { resolveMcpTransport },
@@ -600,7 +600,7 @@ function createServerMcpRuntime(
             `bundle-mcp: failed to ${action} server "${serverName}" (${launchDescription}): ${message}`,
           );
         }
-        if (!session.connected || isMcpHttpSessionExpired(session, error) || !reusedSession) {
+        if (!session.connected || isMcpSessionExpired(session, error) || !reusedSession) {
           // Closed, expired, or failed startups need a fresh process.
           await retireSessionIfCurrent(session);
         }

@@ -1,4 +1,9 @@
-import { SdkHttpError, type Client, type Transport } from "@modelcontextprotocol/client";
+import {
+  ProtocolError,
+  SdkHttpError,
+  type Client,
+  type Transport,
+} from "@modelcontextprotocol/client";
 import { racePromiseWithAbortSignal } from "../infra/abort-signal.js";
 import { logWarn } from "../logger.js";
 import { settlesWithin } from "../shared/settle-within.js";
@@ -19,6 +24,33 @@ type LifecycleSession = {
 };
 
 class McpClientConnectTimeoutError extends Error {}
+
+// Proxies that bridge a remote session over stdio (e.g. Agency → Teams) relay the
+// remote's JSON-RPC "Session not found" verbatim and never reconnect on their own.
+const MCP_STDIO_SESSION_NOT_FOUND_CODE = -32001;
+const MCP_SESSION_NOT_FOUND = /session not found/i;
+
+/** Matches a stdio server reporting its upstream session is gone; only a respawn recovers it. */
+export function isMcpStdioSessionExpired(
+  session: Pick<LifecycleSession, "transport" | "transportType">,
+  error: unknown,
+): boolean {
+  return (
+    session.transportType === "stdio" &&
+    session.transport instanceof OpenClawStdioClientTransport &&
+    error instanceof ProtocolError &&
+    error.code === MCP_STDIO_SESSION_NOT_FOUND_CODE &&
+    MCP_SESSION_NOT_FOUND.test(error.message)
+  );
+}
+
+/** Session expiry on any transport: recycle the session, never replay the call. */
+export function isMcpSessionExpired(
+  session: Pick<LifecycleSession, "transport" | "transportType">,
+  error: unknown,
+): boolean {
+  return isMcpHttpSessionExpired(session, error) || isMcpStdioSessionExpired(session, error);
+}
 
 /** Matches an expired HTTP session without treating stateless HTTP 404s as expiration. */
 export function isMcpHttpSessionExpired(
