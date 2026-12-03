@@ -42,6 +42,7 @@ import {
 } from "../../sessions/session-controller.lifecycle.js";
 import { handleSessionStateSessionDeleted } from "../../sessions/session-state-events.js";
 import { removeSessionWorktree } from "../../sessions/session-worktree-lifecycle.js";
+import { transferDeletedSessionCronOwnership } from "../session-delete-cron-owner-transfer.js";
 import { resolvePluginSessionOwnershipError } from "../session-plugin-ownership.js";
 import { resolveRequestedSessionAgentId as resolveRequestedGlobalAgentId } from "../session-request-agent.js";
 import { invalidSessionRequest } from "../session-request-error.js";
@@ -566,6 +567,23 @@ async function deleteGatewaySessionInScope(
               // this fence opens, so a same-key successor cannot be mistaken for it.
               const deletedSessionKey = target.canonicalKey ?? key;
               await handleSessionStateSessionDeleted(deletedSessionKey, requestedAgentId);
+              await transferDeletedSessionCronOwnership({
+                cron: context.cron,
+                cfg,
+                deletedSessionKey,
+              }).then(
+                ({ transferred, orphaned, failed }) => {
+                  if (transferred.length || orphaned.length || failed.length) {
+                    sessionLog.info(
+                      `sessions.delete: automations of ${deletedSessionKey}: transferred=[${transferred.join(",")}] left=[${orphaned.join(",")}] failed=[${failed.join("; ")}]`,
+                    );
+                  }
+                },
+                (error: unknown) =>
+                  sessionLog.warn(
+                    `sessions.delete: automation owner transfer failed: ${formatErrorMessage(error)}`,
+                  ),
+              );
               await failChatDeliveries({ agentId: target.agentId, sessionKey: deletedSessionKey });
               // The absent session plus its retained registry binding survive a crash.
               // Keep this mutation and request lifetime through lossless cleanup, but

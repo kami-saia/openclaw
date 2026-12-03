@@ -1,8 +1,12 @@
 import path from "node:path";
 import { expect, test, vi } from "vitest";
+import { resolveCronBindParent } from "../cron/bind-parent.js";
+import { createAccountCronScheduledToolPolicy } from "../cron/scheduled-tool-policy.js";
 import { CronService } from "../cron/service.js";
+import { loadCronStore } from "../cron/store.js";
 import { createTestGatewayScheduler } from "../test-utils/gateway-scheduler-clock.js";
 import { admitGatewayCronOccurrence } from "./server-cron-event-dispatch.js";
+import { cronJobMatchesCallerScope } from "./server-methods/cron-caller-scope.js";
 import {
   createSessionAutomationSource,
   registerSessionAutomationSource,
@@ -65,6 +69,180 @@ test("deleting a conversation does not disable its linked command automation", a
     expect(cron.getJob(job.id)).toMatchObject({ enabled: true, state: { lastRunStatus: "ok" } });
   } finally {
     unregisterSessionAutomationSource(source);
+    cron.stop();
+    await cron.waitForIdle();
+  }
+});
+
+test("deleting a conversation hands its in-session automations to the conversation they run in", async () => {
+  const { dir } = await createSessionStoreDir();
+  const creator = "agent:main:dashboard:creator";
+  const home = "agent:main:dashboard:home";
+  await writeSessionStore({
+    entries: {
+      [creator]: sessionStoreEntry("creator"),
+      [home]: sessionStoreEntry("home"),
+    },
+  });
+  const cron = new CronService({
+    storePath: path.join(dir, "cron", "jobs.json"),
+    scheduler: createTestGatewayScheduler(),
+    cronEnabled: true,
+    defaultAgentId: "main",
+    log: { debug() {}, info() {}, warn() {}, error() {} },
+    enqueueSystemEvent() {},
+    runIsolatedAgentJob: async () => ({ status: "ok" }),
+  });
+  const policy = createAccountCronScheduledToolPolicy({
+    ownerSessionKey: creator,
+    ownerAccountId: "default",
+  });
+  const owner = { agentId: "main", sessionKey: creator, accountId: "default" };
+  const runtimeAuthority = {
+    version: 1 as const,
+    runtimeId: "test-runtime",
+    namespace: "test-authority",
+    payload: { retained: true },
+  };
+  try {
+    await cron.start();
+    const inSession = await cron.add(
+      {
+        name: "Pre-open",
+        enabled: true,
+        owner,
+        schedule: { kind: "every", everyMs: 60_000 },
+        sessionTarget: `session:${home}`,
+        wakeMode: "now",
+        payload: { kind: "agentTurn", message: "review", toolsAllow: ["read"] },
+      },
+      {
+        scheduledToolPolicy: policy,
+        sourceConversation: { sessionKey: creator, sessionId: "creator" },
+        captureRuntimeAuthority: () => runtimeAuthority,
+      },
+    );
+    const detached = await cron.add(
+      {
+        name: "Detached",
+        enabled: true,
+        owner,
+        schedule: { kind: "every", everyMs: 60_000 },
+        sessionTarget: "isolated",
+        wakeMode: "now",
+        payload: { kind: "agentTurn", message: "review", toolsAllow: ["read"] },
+      },
+      { scheduledToolPolicy: policy },
+    );
+    expect(cron.getJob(inSession.id)?.scheduledToolPolicy).toMatchObject({
+      ownerSessionKey: creator,
+    });
+
+    const deleted = await directSessionReq(
+      "sessions.delete",
+      { key: creator },
+      { context: { cron } },
+    );
+    expect(deleted).toMatchObject({ ok: true, payload: { deleted: true } });
+
+    const moved = cron.getJob(inSession.id);
+    expect(moved).toMatchObject({
+      enabled: true,
+      owner: { agentId: "main", sessionKey: home, accountId: "default" },
+      scheduledToolPolicy: { mode: "account", ownerSessionKey: home, ownerAccountId: "default" },
+      payload: { toolsAllow: ["read"] },
+    });
+    expect(moved?.sourceConversation).toBeUndefined();
+    expect(resolveCronBindParent(moved!)).toEqual({ parentSessionKey: home });
+    const persisted = (await loadCronStore(path.join(dir, "cron", "jobs.json"))).jobs.find(
+      (job) => job.id === inSession.id,
+    );
+    expect(persisted?.runtimeAuthority).toEqual(runtimeAuthority);
+    expect(persisted?.runtimeAuthorityRecoveryRequired).not.toBe(true);
+    const cfg = (await getGatewayConfigModule()).getRuntimeConfig();
+    const occurrence = await admitGatewayCronOccurrence(persisted!, () => ({
+      cfg,
+      agentId: "main",
+    }));
+    try {
+      expect(occurrence.pause).toBeUndefined();
+    } finally {
+      occurrence.release();
+    }
+    await cron.update(
+      inSession.id,
+      {},
+      {
+        bindSourceConversation: { sessionKey: home, sessionId: "home" },
+      },
+    );
+    expect(cron.getJob(inSession.id)?.sourceConversation).toEqual({
+      sessionKey: home,
+      sessionId: "home",
+    });
+    expect(
+      cronJobMatchesCallerScope({
+        job: moved!,
+        callerScope: { kind: "agentTool", agentId: "main", sessionKey: home, accountId: "default" },
+        defaultAgentId: "main",
+      }),
+    ).toBe(true);
+    expect(cron.getJob(detached.id)).toMatchObject({
+      enabled: true,
+      owner: { sessionKey: creator },
+      scheduledToolPolicy: { ownerSessionKey: creator },
+    });
+  } finally {
+    cron.stop();
+    await cron.waitForIdle();
+  }
+});
+
+test("owner transfer refuses a target the job does not run in", async () => {
+  const { dir } = await createSessionStoreDir();
+  const cron = new CronService({
+    storePath: path.join(dir, "cron", "jobs.json"),
+    scheduler: createTestGatewayScheduler(),
+    cronEnabled: true,
+    defaultAgentId: "main",
+    log: { debug() {}, info() {}, warn() {}, error() {} },
+    enqueueSystemEvent() {},
+    runIsolatedAgentJob: async () => ({ status: "ok" }),
+  });
+  const creator = "agent:main:dashboard:creator";
+  try {
+    await cron.start();
+    const job = await cron.add(
+      {
+        name: "Pre-open",
+        enabled: true,
+        owner: { agentId: "main", sessionKey: creator, accountId: "default" },
+        schedule: { kind: "every", everyMs: 60_000 },
+        sessionTarget: "session:agent:main:dashboard:home",
+        wakeMode: "now",
+        payload: { kind: "agentTurn", message: "review", toolsAllow: ["read"] },
+      },
+      {
+        scheduledToolPolicy: createAccountCronScheduledToolPolicy({
+          ownerSessionKey: creator,
+          ownerAccountId: "default",
+        }),
+      },
+    );
+    await expect(
+      cron.update(
+        job.id,
+        {},
+        {
+          transferOwnerSession: {
+            fromSessionKey: creator,
+            toSessionKey: "agent:main:dashboard:elsewhere",
+          },
+        },
+      ),
+    ).rejects.toThrow(/must be the conversation the job runs in/);
+    expect(cron.getJob(job.id)?.owner?.sessionKey).toBe(creator);
+  } finally {
     cron.stop();
     await cron.waitForIdle();
   }

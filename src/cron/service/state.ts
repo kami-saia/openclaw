@@ -671,6 +671,7 @@ export type CronListResult = CronJob[];
 export type CronAddInput = CronJobCreate;
 export type CronUpdateInput = CronJobPatch;
 /** Authenticated caller provenance used only when a tool policy is explicitly adopted. */
+export type CronOwnerSessionTransfer = { fromSessionKey: string; toSessionKey: string };
 export type CronUpdateOptions = Pick<
   CronAddOptions,
   | "operatorSource"
@@ -690,6 +691,8 @@ export type CronUpdateOptions = Pick<
   watchedCommandExited?: true;
   /** Parent incarnation recorded by `automations bind`; only fills an absent link. */
   bindSourceConversation?: NonNullable<CronStoredJob["sourceConversation"]>;
+  /** Gateway-internal: moves session ownership off a deleted conversation. Never caller-supplied. */
+  transferOwnerSession?: CronOwnerSessionTransfer;
   /** Null forbids policy adoption; undefined retains in-process operator defaults. */
   scheduledToolPolicy?: CronScheduledToolPolicy | null;
 };

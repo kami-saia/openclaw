@@ -14,6 +14,7 @@ import {
   MAX_ACTIVE_PLUGIN_COMMAND_SCHEDULES_PER_PARENT,
 } from "../plugin-command-schedule.js";
 import { toPublicCronJob } from "../public-job.js";
+import { createAccountCronScheduledToolPolicy } from "../scheduled-tool-policy.js";
 import { declarativeFields } from "../service/jobs-declarative.js";
 import {
   applyCronStreamSandboxTarget,
@@ -28,6 +29,8 @@ import {
   reconcileRuntimeAuthority,
 } from "../service/jobs-tool-policy.js";
 import { applyDeclarativeJobSpec, applyJobPatch, createJob } from "../service/jobs.js";
+import type { CronOwnerSessionTransfer } from "../service/state.js";
+import { resolveCronSessionTargetSessionKey } from "../session-target.js";
 import { cronUpdateRequiresStreamExecAuthority } from "../stream-exec-authority.js";
 import { decodeCronStreamOperatorSource } from "../stream-operator-source.js";
 import type { CronStoredJob, CronStoreFile } from "../types.js";
@@ -52,6 +55,51 @@ function applyCronStreamOperatorSource(params: {
     (!previousJob || cronUpdateRequiresStreamExecAuthority(patch, previousJob))
   ) {
     job.streamOperatorSource = decodeCronStreamOperatorSource(source);
+  }
+}
+
+/**
+ * Fork: re-homes session ownership off a deleted conversation onto the live conversation the
+ * job already runs in. Owner and account policy move together so the policy stays consistent.
+ */
+function applyCronOwnerSessionTransfer(
+  previousJob: CronStoredJob,
+  nextJob: CronStoredJob,
+  transfer: CronOwnerSessionTransfer,
+): void {
+  const from = transfer.fromSessionKey;
+  const to = transfer.toSessionKey;
+  if (!from || !to || from === to) {
+    throw new TypeError("cron owner transfer needs two distinct conversations");
+  }
+  if (previousJob.owner?.sessionKey !== from) {
+    throw new TypeError("cron owner transfer source is not this automation's owner");
+  }
+  if (resolveCronSessionTargetSessionKey(previousJob.sessionTarget) !== to) {
+    throw new TypeError("cron owner transfer target must be the conversation the job runs in");
+  }
+  if (
+    previousJob.operatorSource ||
+    previousJob.streamOperatorSource ||
+    previousJob.requiresOperatorSource ||
+    previousJob.pluginCommand !== undefined
+  ) {
+    throw new TypeError("cron owner transfer does not apply to source-bound automations");
+  }
+  nextJob.owner = { ...previousJob.owner, sessionKey: to };
+  if (nextJob.sourceConversation?.sessionKey === from) {
+    delete nextJob.sourceConversation;
+  }
+  const policy = previousJob.scheduledToolPolicy;
+  if (policy?.mode === "account" && policy.ownerSessionKey === from) {
+    const moved = createAccountCronScheduledToolPolicy({
+      ownerSessionKey: to,
+      ownerAccountId: policy.ownerAccountId,
+    });
+    if (!moved) {
+      throw new TypeError("cron owner transfer could not rebuild the account policy");
+    }
+    nextJob.scheduledToolPolicy = moved;
   }
 }
 
@@ -279,6 +327,9 @@ export function planCronJobMutation(
         assertCronBindApplies(previousJob, options.bindSourceConversation);
         nextJob.sourceConversation = { ...options.bindSourceConversation };
       }
+      if (options.transferOwnerSession) {
+        applyCronOwnerSessionTransfer(previousJob, nextJob, options.transferOwnerSession);
+      }
       applyCronStreamSandboxTarget(nextJob, options.streamSandbox);
       // Fresh source consent names the requested definition. Cadence anchors are produced below
       // by this owner; the source seal records the final committed definition afterward.
@@ -359,9 +410,15 @@ export function planCronJobMutation(
       job: nextJob,
       // Bind only records the parent link; the authenticated requester stays bound to an
       // unchanged executable definition, so compare against the same link.
+      // An owner transfer likewise only moves who manages it; what runs is unchanged.
       previousJob:
-        previousJob && options.bindSourceConversation
-          ? { ...previousJob, sourceConversation: nextJob.sourceConversation }
+        previousJob && (options.bindSourceConversation || options.transferOwnerSession)
+          ? {
+              ...previousJob,
+              sourceConversation: nextJob.sourceConversation,
+              owner: nextJob.owner,
+              scheduledToolPolicy: nextJob.scheduledToolPolicy,
+            }
           : previousJob,
       toolsAllowProvenance: options.toolsAllowProvenance,
       reauthorize: mutation.kind === "add" || explicitlyMutatesToolsAllow,
