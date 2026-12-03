@@ -43,6 +43,7 @@ export async function resolveScheduledSessionModelSelection(params: {
     ...params,
     owner,
     payloadModel: payload.model,
+    sessionTarget: params.automation.job.sessionTarget,
     isGmailHook,
     agentConfigOverride: resolveAgentConfig(params.cfg, params.agentId),
   });

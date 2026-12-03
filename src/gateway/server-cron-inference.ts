@@ -68,6 +68,7 @@ async function describeCronInferenceMigration(
       agentConfigOverride: resolveAgentConfig(config, agentId),
       sessionEntry: session.sessionEntry,
       payloadKind: payload.kind,
+      sessionTarget: job.sessionTarget,
       payloadModel: payload.kind === "agentTurn" ? payload.model : undefined,
       isGmailHook: payload.kind === "agentTurn" && payload.externalContentSource === "gmail",
     });

@@ -227,7 +227,14 @@ export async function captureCronUpdatedInferenceBinding(
     executionEntry,
   });
   const inference = await captureCronInferenceForCaller(
-    { cfg, agentId, model, runtimeSessionEntry, recordedRuntime },
+    {
+      cfg,
+      agentId,
+      model,
+      sessionTarget: nextJob.sessionTarget,
+      runtimeSessionEntry,
+      recordedRuntime,
+    },
     caller,
   );
   if (recoverMissingAccount) {

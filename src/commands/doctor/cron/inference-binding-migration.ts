@@ -214,6 +214,8 @@ export async function maybeRepairCronInferenceBindings(params: {
           agentConfigOverride: resolveAgentConfig(config, agentId),
           sessionEntry: session.sessionEntry,
           payloadKind: payload.kind,
+          sessionTarget:
+            typeof definition.sessionTarget === "string" ? definition.sessionTarget : undefined,
           payloadModel: modelRef,
           isGmailHook: payload.kind === "agentTurn" && payload.externalContentSource === "gmail",
         });

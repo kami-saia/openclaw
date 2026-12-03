@@ -71,6 +71,61 @@ beforeEach(() => {
 afterEach(clearRuntimeConfigSnapshot);
 
 describe("cron model selection", () => {
+  it.each(["main", "session:agent:main:dashboard:abc"])(
+    "%s targets follow the conversation's agent model, not the subagent model",
+    async (sessionTarget) => {
+      mocks.subagent.mockReturnValue({ raw: "openai/gpt-4.1-mini", source: "defaults" });
+      await expectSelection({ sessionTarget }, "default", defaultRef);
+      expect(mocks.subagent).not.toHaveBeenCalled();
+    },
+  );
+
+  it("conversation targets keep their session override", async () => {
+    await expectSelection(
+      {
+        sessionTarget: "session:agent:main:dashboard:abc",
+        sessionEntry: { providerOverride: "openai", modelOverride: "gpt-4.1-mini" },
+      },
+      "session",
+    );
+  });
+
+  it("conversation targets ignore a default-sourced session override", async () => {
+    await expectSelection(
+      {
+        sessionTarget: "main",
+        sessionEntry: {
+          providerOverride: "openai",
+          modelOverride: "gpt-4.1-mini",
+          modelOverrideSource: "default",
+        },
+      },
+      "default",
+      defaultRef,
+    );
+  });
+
+  it("conversation targets label an agent model as agent", async () => {
+    mocks.subagent.mockReturnValue({ raw: "openai/gpt-4.1-mini", source: "defaults" });
+    await expectSelection(
+      {
+        sessionTarget: "session:agent:main:dashboard:abc",
+        cfg: { agents: { entries: { main: { model: "anthropic/claude-opus-4-6" } } } },
+      },
+      "agent",
+      defaultRef,
+    );
+    expect(mocks.subagent).not.toHaveBeenCalled();
+  });
+
+  it.each(["isolated", "current", undefined])(
+    "%s targets still use the subagent model",
+    async (sessionTarget) => {
+      mocks.subagent.mockReturnValue({ raw: "openai/gpt-4.1-mini", source: "defaults" });
+      await expectSelection({ sessionTarget }, "subagent");
+    },
+  );
+
   it("ignores a malformed persisted payload model", async () => {
     const overrides: Partial<SelectionParams> = {};
     // Persisted rows can contain values outside the TypeScript contract.

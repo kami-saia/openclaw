@@ -38,9 +38,12 @@ describe("cron isolated-agent sandbox placement admission", () => {
       sessionKey?: string;
       agentModel?: string;
       occurrence?: ScheduledOccurrence;
+      detached?: boolean;
     } = {},
   ) {
     const { model, sessionKey = "existing-cron-session", agentModel, occurrence } = options;
+    // Conversation targets use the agent model; subagents.model applies to detached runs only.
+    const detached = options.detached ?? Boolean(occurrence);
     const cfg: OpenClawConfig = {
       session: { store: path.join(tempDir, "sessions.json") },
       agents: {
@@ -59,7 +62,7 @@ describe("cron isolated-agent sandbox placement admission", () => {
         ...(occurrence ? { occurrence } : {}),
         job: makeIsolatedAgentJobFixture({
           agentId: "main",
-          sessionTarget: occurrence ? "isolated" : `session:${sessionKey}`,
+          sessionTarget: detached ? "isolated" : `session:${sessionKey}`,
           payload: { kind: "agentTurn", message: "summarize", ...(model ? { model } : {}) },
         }),
       }),
@@ -183,7 +186,7 @@ describe("cron isolated-agent sandbox placement admission", () => {
           }),
         );
       }
-      const result = await run(defaults, { model });
+      const result = await run(defaults, { model, detached: true });
       expectSandboxRejection(result);
       expect(result.error).toContain("agents.entries.<id>.subagents.model");
       expect(harness.runEmbeddedAgentMock).toHaveBeenCalledTimes(fallback ? 1 : 0);
@@ -221,7 +224,7 @@ describe("cron isolated-agent sandbox placement admission", () => {
   it("admits a sandboxed session when per-agent subagents.model overrides the global CLI default", async () => {
     const result = await run(
       { sandbox: { mode: "all" }, ...cliDefaults },
-      { agentModel: "openai/gpt-test" },
+      { agentModel: "openai/gpt-test", detached: true },
     );
     expect([result.status, result.error]).toEqual(["ok", undefined]);
     expect(fs.existsSync(markerPath)).toBe(false);
@@ -231,8 +234,12 @@ describe("cron isolated-agent sandbox placement admission", () => {
   it("rejects non-main cron sessions under sandbox mode non-main while permitting main-session CLI execution", async () => {
     const defaults: AgentDefaults = {
       sandbox: { mode: "non-main" },
-      ...cliDefaults,
     };
+    // A conversation target runs on the agent default model.
+    harness.resolveConfiguredModelRefMock.mockReturnValue({
+      provider: "test-cli",
+      model: "claude-x",
+    });
     expectSandboxRejection(await run(defaults));
     setSession();
     const mainResult = await run(defaults, { sessionKey: "agent:main:main" });

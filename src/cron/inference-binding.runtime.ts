@@ -36,6 +36,8 @@ export async function captureCronInferenceBinding(params: {
   cfg: OpenClawConfig;
   agentId: string;
   model?: string;
+  /** The job's session target; conversation-continuing jobs follow that conversation's model. */
+  sessionTarget?: string;
   isGmailHook?: boolean;
   sessionEntry?: SessionEntry;
   executionSessionEntry?: Pick<SessionEntry, "modelOverride" | "providerOverride">;
@@ -63,6 +65,7 @@ export async function captureCronInferenceBinding(params: {
     agentDir,
     workspaceDir,
     payloadModel: params.model,
+    sessionTarget: params.sessionTarget,
     // Only a persistent execution target supplies model overrides; creator auth stays separate.
     sessionEntry: params.executionSessionEntry ?? {},
     isGmailHook: params.isGmailHook === true,

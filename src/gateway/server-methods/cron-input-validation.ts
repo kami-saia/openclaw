@@ -330,6 +330,7 @@ export async function captureCronPromptInference(
       cfg,
       agentId,
       model: job.payload.model,
+      sessionTarget: job.sessionTarget,
       isGmailHook:
         (job.payload.externalContentSource ??
           resolveHookExternalContentSource(parseAgentSessionKey(hookKey)?.rest ?? hookKey)) ===

@@ -10,6 +10,7 @@ import { resolveSessionModelRef } from "../../agents/session-model-ref.js";
 import { normalizeThinkingCatalogProviders } from "../../agents/thinking-runtime.js";
 import { normalizeThinkLevel } from "../../auto-reply/thinking.js";
 import { resolveAgentModelPrimaryValue } from "../../config/model-input.js";
+import type { SessionEntry } from "../../config/sessions/types.js";
 /** Resolves provider/model precedence for scheduled runs. */
 import type { AgentConfig } from "../../config/types.agents.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
@@ -34,6 +35,7 @@ const CRON_THINKING_HYDRATION_WAIT_MS = 5_000;
 type CronSessionModelOverrides = {
   modelOverride?: string;
   providerOverride?: string;
+  modelOverrideSource?: SessionEntry["modelOverrideSource"];
 };
 
 type CronModelSelectionSource = "default" | "subagent" | "agent" | "hook" | "payload" | "session";
@@ -49,6 +51,12 @@ type ResolveCronModelSelectionParams = {
   owner?: CronModelSelectionOwner;
   agentConfigOverride?: Pick<AgentConfig, "model" | "subagents" | "runtime">;
   sessionEntry: CronSessionModelOverrides;
+  /**
+   * The job's session target. A job that continues a persistent conversation (`main` or
+   * `session:<key>`) runs as one of that conversation's turns, so without its own model it
+   * follows the conversation's model, never the scheduled subagent model.
+   */
+  sessionTarget?: string;
   payloadModel?: string;
   isGmailHook: boolean;
   agentId?: string;
@@ -200,6 +208,10 @@ export async function resolveCronThinkingSelection(params: {
   };
 }
 
+function continuesCronConversation(sessionTarget: string | undefined): boolean {
+  return sessionTarget === "main" || sessionTarget?.startsWith("session:") === true;
+}
+
 /** Resolves the effective scheduled model across defaults, agents, hooks, payload, and session state. */
 export async function resolveCronModelSelection(
   params: ResolveCronModelSelectionParams,
@@ -318,7 +330,11 @@ export async function resolveCronModelSelection(
     return selection(hooksGmailModelRef, "hook", owner.config.hooks?.gmail?.model);
   }
 
-  const sessionModelOverride = params.sessionEntry.modelOverride?.trim();
+  // A "default"-sourced override is a snapshot of the old default, not a pin (stored-model-overrides.ts).
+  const sessionModelOverride =
+    params.sessionEntry.modelOverrideSource === "default"
+      ? undefined
+      : params.sessionEntry.modelOverride?.trim();
   const sessionSelection = override(
     sessionModelOverride
       ? `${params.sessionEntry.providerOverride?.trim() || selectionParams.defaultProvider}/${sessionModelOverride}`
@@ -327,6 +343,20 @@ export async function resolveCronModelSelection(
   );
   if (sessionSelection) {
     return sessionSelection;
+  }
+
+  if (continuesCronConversation(params.sessionTarget)) {
+    // Same precedence as an interactive turn in that conversation: its override, else the agent model.
+    return resolvedDefault
+      ? selection(
+          resolvedDefault,
+          ownerAgentConfig?.model !== undefined && !matchesDefaultFallbackAgentStringModel
+            ? "agent"
+            : "default",
+          resolveAgentModelPrimaryValue(ownerAgentConfig?.model) ??
+            resolveAgentModelPrimaryValue(cfgWithAgentDefaults.agents?.defaults?.model),
+        )
+      : { ok: false, error: NO_MODEL_CONFIGURED_MESSAGE };
   }
 
   const subagentSelection = resolveSubagentModelConfigSelectionResult({

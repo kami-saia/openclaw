@@ -42,7 +42,7 @@ The weekly Skill Workshop curator (declaration key `skill-collection-review:<age
   On `automations edit`, removes the per-job fallback override so the job follows configured fallback precedence. Cannot combine with `--fallbacks`.
 </ParamField>
 <ParamField path="--clear-model" type="boolean">
-  On `automations edit`, removes the per-job model override so the job follows normal automation model precedence (stored automation-session override, else agent/default model). Cannot combine with `--model`.
+  On `automations edit`, removes the per-job model override so the job follows normal automation model precedence (stored automation-session override, else agent/default model). Jobs that continue a conversation (`--session main` or `session:<key>`) never fall back to `subagents.model`: they use that conversation's model override, else the agent/default model. Cannot combine with `--model`.
 </ParamField>
 <ParamField path="--thinking" type="string">
   Thinking level override (`off|minimal|low|medium|high|xhigh|adaptive|max|ultra`). Available levels still depend on the selected model and agent runtime.
@@ -279,7 +279,8 @@ and the rest of the fallback chain still runs. If a job has no model of its own 
 default model moves to another provider, the job follows it with live credentials.
 
 At creation, account capture follows scheduled-model selection, including an
-allowed `model@profile` value in per-agent or global `subagents.model`. A disallowed
+allowed `model@profile` value in per-agent or global `subagents.model` for isolated and
+`current` jobs. A disallowed
 scheduled model falls back without retaining that model's account.
 
 To change an account deliberately, update the job with a model/profile selection,

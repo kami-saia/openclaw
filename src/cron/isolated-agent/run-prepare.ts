@@ -259,6 +259,7 @@ export async function resolveCronRunPreparation(params: CronRunPreparationParams
         agentConfigOverride,
         sessionEntry: cronSession.sessionEntry,
         payloadModel: input.job.payload.kind === "agentTurn" ? input.job.payload.model : undefined,
+        sessionTarget: input.job.sessionTarget,
         isGmailHook,
         agentId,
         agentDir,
