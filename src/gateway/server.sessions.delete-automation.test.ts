@@ -13,6 +13,7 @@ import {
   sessionHasAutomation,
   unregisterSessionAutomationSource,
 } from "./session-automation-index.js";
+import { resolveCronOrphanAdoption } from "./session-delete-cron-owner-transfer.js";
 import { loadSessionEntryAsync } from "./session-entry-load.test-support.js";
 import { writeSessionStore } from "./test-helpers.js";
 import {
@@ -242,6 +243,89 @@ test("owner transfer refuses a target the job does not run in", async () => {
       ),
     ).rejects.toThrow(/must be the conversation the job runs in/);
     expect(cron.getJob(job.id)?.owner?.sessionKey).toBe(creator);
+  } finally {
+    cron.stop();
+    await cron.waitForIdle();
+  }
+});
+
+test("an orphaned in-session automation is adopted and bound by the conversation it runs in", async () => {
+  const { dir } = await createSessionStoreDir();
+  const gone = "agent:main:discord:channel:gone";
+  const home = "agent:main:dashboard:home";
+  await writeSessionStore({ entries: { [home]: sessionStoreEntry("home") } });
+  const cron = new CronService({
+    storePath: path.join(dir, "cron", "jobs.json"),
+    scheduler: createTestGatewayScheduler(),
+    cronEnabled: true,
+    defaultAgentId: "main",
+    log: { debug() {}, info() {}, warn() {}, error() {} },
+    enqueueSystemEvent() {},
+    runIsolatedAgentJob: async () => ({ status: "ok" }),
+  });
+  const policy = createAccountCronScheduledToolPolicy({
+    ownerSessionKey: gone,
+    ownerAccountId: "default",
+  });
+  try {
+    await cron.start();
+    const job = await cron.add(
+      {
+        name: "Pre-open",
+        enabled: true,
+        owner: { agentId: "main", sessionKey: gone, accountId: "default" },
+        schedule: { kind: "every", everyMs: 60_000 },
+        sessionTarget: `session:${home}`,
+        wakeMode: "now",
+        payload: { kind: "agentTurn", message: "review", toolsAllow: ["read"] },
+      },
+      { scheduledToolPolicy: policy },
+    );
+    const caller = { agentId: "main", sessionKey: home, accountId: "default" };
+    const missing = async (key: string) => key === gone;
+    expect(await resolveCronOrphanAdoption({ job, caller, ownerRowMissing: missing })).toBe(gone);
+    // A live (or archived) owner row is not an orphan.
+    expect(
+      await resolveCronOrphanAdoption({ job, caller, ownerRowMissing: async () => false }),
+    ).toBeUndefined();
+    // Only the conversation the job runs in, on the owner's account and agent, adopts it.
+    for (const other of [
+      { ...caller, sessionKey: "agent:main:dashboard:elsewhere" },
+      { ...caller, accountId: "work" },
+      { ...caller, agentId: "ops" },
+    ]) {
+      expect(
+        await resolveCronOrphanAdoption({ job, caller: other, ownerRowMissing: missing }),
+      ).toBeUndefined();
+    }
+
+    await cron.update(
+      job.id,
+      {},
+      {
+        transferOwnerSession: { fromSessionKey: gone, toSessionKey: home },
+        bindSourceConversation: { sessionKey: home, sessionId: "home" },
+      },
+    );
+    const adopted = cron.getJob(job.id);
+    expect(adopted).toMatchObject({
+      enabled: true,
+      owner: { agentId: "main", sessionKey: home, accountId: "default" },
+      scheduledToolPolicy: { mode: "account", ownerSessionKey: home, ownerAccountId: "default" },
+      sourceConversation: { sessionKey: home, sessionId: "home" },
+      payload: { toolsAllow: ["read"] },
+    });
+    expect(
+      cronJobMatchesCallerScope({
+        job: adopted!,
+        callerScope: { kind: "agentTool", ...caller },
+        defaultAgentId: "main",
+      }),
+    ).toBe(true);
+    // Bound now, so it is no longer an adoption candidate.
+    expect(
+      await resolveCronOrphanAdoption({ job: adopted!, caller, ownerRowMissing: missing }),
+    ).toBeUndefined();
   } finally {
     cron.stop();
     await cron.waitForIdle();

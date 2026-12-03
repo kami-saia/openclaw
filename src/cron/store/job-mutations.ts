@@ -323,12 +323,13 @@ export function planCronJobMutation(
       }
       nextJob = cloneCronJobForMutation(previousJob);
       applyJobPatch(nextJob, mutation.patch, { ...validation, scheduleValidationNowMs: now });
-      if (options.bindSourceConversation) {
-        assertCronBindApplies(previousJob, options.bindSourceConversation);
-        nextJob.sourceConversation = { ...options.bindSourceConversation };
-      }
+      // Transfer first: an orphan adopted via bind binds to its new owner conversation.
       if (options.transferOwnerSession) {
         applyCronOwnerSessionTransfer(previousJob, nextJob, options.transferOwnerSession);
+      }
+      if (options.bindSourceConversation) {
+        assertCronBindApplies(nextJob, options.bindSourceConversation);
+        nextJob.sourceConversation = { ...options.bindSourceConversation };
       }
       applyCronStreamSandboxTarget(nextJob, options.streamSandbox);
       // Fresh source consent names the requested definition. Cadence anchors are produced below

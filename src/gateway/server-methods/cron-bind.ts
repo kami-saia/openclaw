@@ -11,6 +11,10 @@ import type { CronStoredJob } from "../../cron/types.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { getCronManagementAuthority } from "../cron-creator-authority-grant.js";
 import {
+  resolveCronOrphanAdoption,
+  sessionRowMissing,
+} from "../session-delete-cron-owner-transfer.js";
+import {
   cronJobMatchesCallerScope,
   readCronCallerScope,
   resolveCronMutationCommitGuard,
@@ -55,25 +59,44 @@ function resolveBindCaller(
   return { callerScope: { ...callerScope, manageAll: undefined } };
 }
 
+type BindTarget = { parentSessionKey: string; adoptFrom?: string };
+
 /** Refusal for a job this conversation cannot bind, or the parent key it binds. */
-function resolveBindTarget(
+async function resolveBindTarget(
   job: CronStoredJob,
   callerScope: CronCallerScope,
   defaultAgentId: string | undefined,
-): string | { refusal: string } {
+  ownerRowMissing: (sessionKey: string) => Promise<boolean>,
+): Promise<BindTarget | { refusal: string }> {
   const parent = resolveCronBindParent(job);
   if ("refusal" in parent) {
     return parent;
   }
+  let target: BindTarget = { parentSessionKey: parent.parentSessionKey };
   if (!cronJobMatchesCallerScope({ job, callerScope, defaultAgentId })) {
-    return { refusal: BIND_WRONG_CONVERSATION };
+    // Fork: the conversation an orphaned automation runs in adopts it and binds in one step.
+    const adoptFrom = callerScope.sessionKey
+      ? await resolveCronOrphanAdoption({
+          job,
+          caller: {
+            agentId: callerScope.agentId,
+            sessionKey: callerScope.sessionKey,
+            accountId: callerScope.accountId,
+          },
+          ownerRowMissing,
+        })
+      : undefined;
+    if (!adoptFrom || !callerScope.sessionKey) {
+      return { refusal: BIND_WRONG_CONVERSATION };
+    }
+    target = { parentSessionKey: callerScope.sessionKey, adoptFrom };
   }
   // The caller scope matches on the stamped owner; occurrences run as the job's effective
   // agent and look the parent up in that agent's sessions, so both must be this agent.
   if (tryResolveCronJobEffectiveAgentId(job, defaultAgentId) !== callerScope.agentId) {
     return { refusal: BIND_OTHER_AGENT };
   }
-  return parent.parentSessionKey;
+  return target;
 }
 
 /**
@@ -105,12 +128,15 @@ export const cronBindHandler: GatewayRequestHandler = defineValidatedGatewayHand
       respondCronJobNotFound(respond, jobId);
       return;
     }
-    const target = resolveBindTarget(job, callerScope, defaultAgentId);
-    if (typeof target !== "string") {
-      respondInvalidCronParams(respond, "cron.bind", target.refusal);
+    const cfg = context.getRuntimeConfig();
+    const ownerRowMissing = (key: string) => sessionRowMissing(cfg, key);
+    const resolved = await resolveBindTarget(job, callerScope, defaultAgentId, ownerRowMissing);
+    if ("refusal" in resolved) {
+      respondInvalidCronParams(respond, "cron.bind", resolved.refusal);
       return;
     }
-    const cfg = context.getRuntimeConfig();
+    const target = resolved.parentSessionKey;
+    const adoptFrom = resolved.adoptFrom;
     let creator: Awaited<ReturnType<typeof prepareCronCreatorSession>>;
     let capture: Awaited<ReturnType<typeof captureCronCreatorSession>>;
     try {
@@ -136,6 +162,15 @@ export const cronBindHandler: GatewayRequestHandler = defineValidatedGatewayHand
     }
     const sourceConversation = capture.sourceConversation;
     const session = creator.session;
+    if (adoptFrom && capture.operatorSource) {
+      capture.disposeOperatorSource?.();
+      respondInvalidCronParams(
+        respond,
+        "cron.bind",
+        "cron bind cannot adopt an orphaned automation from an operator turn; bind it from the agent turn in this conversation.",
+      );
+      return;
+    }
     if (
       !sourceConversation ||
       !session ||
@@ -177,7 +212,7 @@ export const cronBindHandler: GatewayRequestHandler = defineValidatedGatewayHand
       bound = await context.cron.updateWithPrecondition(
         jobId,
         {},
-        (lockedJob) => {
+        async (lockedJob) => {
           // The definition the caller inspected must still be the one it binds.
           if (resolveCronJobConfigRevision(lockedJob) !== expectedConfigRevision) {
             throw new CronJobConfigRevisionConflictError(
@@ -185,9 +220,19 @@ export const cronBindHandler: GatewayRequestHandler = defineValidatedGatewayHand
               resolveCronJobConfigRevision(lockedJob),
             );
           }
+          // Adoption re-checks under the store lock that the owner is still the gone row.
+          if (
+            adoptFrom &&
+            (lockedJob.owner?.sessionKey !== adoptFrom || !(await ownerRowMissing(adoptFrom)))
+          ) {
+            throw new TypeError(BIND_WRONG_CONVERSATION);
+          }
         },
         {
           bindSourceConversation: sourceConversation,
+          ...(adoptFrom
+            ? { transferOwnerSession: { fromSessionKey: adoptFrom, toSessionKey: target } }
+            : {}),
           ...(capture.operatorSource
             ? {
                 operatorSource: capture.operatorSource,
@@ -215,7 +260,12 @@ export const cronBindHandler: GatewayRequestHandler = defineValidatedGatewayHand
     } finally {
       capture.disposeOperatorSource?.();
     }
-    context.logGateway.info("cron: job bound to parent conversation", { jobId });
+    context.logGateway.info(
+      adoptFrom
+        ? "cron: orphaned job adopted and bound to the conversation it runs in"
+        : "cron: job bound to parent conversation",
+      { jobId },
+    );
     respond(
       true,
       {

@@ -5,6 +5,7 @@ import type { CronService } from "../cron/service.js";
 import { resolveCronSessionTargetSessionKey } from "../cron/session-target.js";
 import type { CronStoredJob } from "../cron/types.js";
 import { formatErrorMessage } from "../infra/errors.js";
+import { normalizeAccountId } from "../routing/account-id.js";
 import { parseAgentSessionKey } from "../sessions/session-key-utils.js";
 
 export type CronOwnerTransferOutcome = {
@@ -72,6 +73,53 @@ function transferTarget(job: CronStoredJob, from: string): string | undefined {
   const toAgent = parseAgentSessionKey(to)?.agentId;
   // Ownership never crosses agents.
   return fromAgent && fromAgent === toAgent ? to : undefined;
+}
+
+/**
+ * Fork: an automation orphaned before owner transfer existed (its owner conversation row is
+ * gone) may be adopted by the live conversation it already runs in, through `cron.bind` from
+ * that conversation. Same rules as the delete-time transfer, plus the caller must be that
+ * conversation on the owner's agent and account. Returns the orphaned owner key to move off.
+ */
+export async function resolveCronOrphanAdoption(params: {
+  job: CronStoredJob;
+  caller: { agentId: string; sessionKey: string; accountId: string };
+  ownerRowMissing: (sessionKey: string) => Promise<boolean>;
+}): Promise<string | undefined> {
+  const { job, caller } = params;
+  const from = job.owner?.sessionKey;
+  if (!from || job.sourceConversation) {
+    return undefined;
+  }
+  const policy = job.scheduledToolPolicy;
+  if (policy?.mode !== "account" || policy.ownerSessionKey !== from) {
+    return undefined;
+  }
+  if (caller.accountId !== normalizeAccountId(policy.ownerAccountId)) {
+    return undefined;
+  }
+  if (transferTarget(job, from) !== caller.sessionKey) {
+    return undefined;
+  }
+  if (parseAgentSessionKey(from)?.agentId !== caller.agentId) {
+    return undefined;
+  }
+  return (await params.ownerRowMissing(from).catch(() => false)) ? from : undefined;
+}
+
+/** True only when the conversation row is absent; an archived row is not an orphan. */
+export async function sessionRowMissing(cfg: OpenClawConfig, sessionKey: string): Promise<boolean> {
+  const agentId = parseAgentSessionKey(sessionKey)?.agentId;
+  if (!agentId) {
+    return false;
+  }
+  const entry = await readSessionEntryInWorker({
+    sessionKey,
+    storePath: resolveSessionStorePathCore(cfg.session?.store, { agentId }),
+    readConsistency: "latest",
+    projection: "list",
+  });
+  return !entry;
 }
 
 async function sessionIsLive(cfg: OpenClawConfig, sessionKey: string): Promise<boolean> {
