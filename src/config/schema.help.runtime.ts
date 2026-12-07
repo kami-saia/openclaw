@@ -371,6 +371,10 @@ export const RUNTIME_FIELD_HELP: Record<string, string> = {
     "Use this section to publish skills installed in ~/.openclaw/skills from the headless node host. Restart the node host after changing skill files.",
   "nodeHost.skills.enabled":
     "Scan and publish node-hosted skills after connecting (default: true). Set false to disable node skill publication.",
+  "nodeHost.execApprovals":
+    "Controls how much this headless node host trusts its paired gateway with exec approvals. Restart the node host after changing this section.",
+  "nodeHost.execApprovals.mode":
+    'Who may change this node\'s exec approvals: "gateway" (default) lets the paired gateway replace the approvals file and persist allow-always grants; "local" keeps the approvals file editable only on this machine (for example with openclaw approvals), stops advertising system.execApprovals.set, and treats gateway-forwarded allow-always as allow-once.',
   attachments:
     "Top-level retention behavior shared across providers and tools that persist media. Use ttlHours when general staged media needs bounded cleanup.",
   "attachments.ttlHours":

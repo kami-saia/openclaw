@@ -1,11 +1,13 @@
 /** The node-local command surface owns both advertised commands and their capabilities. */
 import type { NodePluginToolDescriptor } from "../../packages/gateway-protocol/src/schema/nodes.js";
 import { SYSTEM_RUN_EXECUTION_CONTEXT_CAPABILITY } from "../../packages/gateway-protocol/src/system-run-execution-context.js";
+import type { NodeHostExecApprovalsMode } from "../config/zod-schema.node-host.js";
 import { NODE_CLAUDE_SKILLS_CAPABILITY } from "../infra/node-claude-skill-protocol.js";
 import {
   NODE_AGENT_CLI_CLAUDE_RUN_COMMAND,
   NODE_DEVICE_APPS_COMMAND,
   NODE_EXEC_APPROVALS_COMMANDS,
+  NODE_EXEC_APPROVALS_SET_COMMAND,
   NODE_FS_LIST_DIR_COMMAND,
   NODE_MCP_TOOLS_CALL_COMMAND,
   NODE_SYSTEM_RUN_COMMANDS,
@@ -43,6 +45,8 @@ export function buildNodeHostManifest(params: {
   desktopStreamingEnabled: boolean;
   ephemeral: boolean;
   pathEnv: string;
+  /** "local" keeps approvals writes on this machine; the Gateway can only read them. */
+  execApprovalsMode?: NodeHostExecApprovalsMode;
 }) {
   const { pluginManifest, commandAllowlist } = params;
   const builtins: Array<[string, readonly string[]]> = [
@@ -52,7 +56,10 @@ export function buildNodeHostManifest(params: {
       "system",
       [
         ...NODE_SYSTEM_RUN_COMMANDS,
-        ...NODE_EXEC_APPROVALS_COMMANDS,
+        ...NODE_EXEC_APPROVALS_COMMANDS.filter(
+          (command) =>
+            params.execApprovalsMode !== "local" || command !== NODE_EXEC_APPROVALS_SET_COMMAND,
+        ),
         NODE_FS_LIST_DIR_COMMAND,
         NODE_TERMINAL_UPLOAD_COMMAND,
       ],

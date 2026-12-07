@@ -1,6 +1,6 @@
 import type { OpenClawConfig } from "../config/config.js";
 import { captureRuntimeConfigAsyncReader } from "../config/config.js";
-import { throwCollectedErrors } from "../infra/error-graph-internal.js";
+import { resolveNodeHostExecApprovalsMode } from "../config/zod-schema.node-host.js";
 import { NODE_CLAUDE_SKILLS_MESSAGE_BYTES } from "../infra/node-claude-skill-protocol.js";
 import {
   NODE_AGENT_CLI_CLAUDE_RUN_COMMAND,
@@ -11,7 +11,6 @@ import {
 } from "../infra/node-commands.js";
 import { createNodeDuplexEndpoint } from "../infra/node-duplex-framing.js";
 import type { NodeWorkerCapacitySnapshot } from "../infra/node-runner-inventory.js";
-import { ensureOpenClawCliOnPath } from "../infra/path-env.js";
 import { ensureTerminalUploadCleanup } from "../infra/terminal-file-upload.js";
 import { logDebug } from "../logger.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
@@ -66,11 +65,11 @@ import {
   type NodeHostManifest,
   type NodeHostInventory,
 } from "./runtime-manifest.js";
+import { ensureNodePathEnv, settleNodeHostCleanup } from "./runtime-process.js";
 import { resolveExecutableTrustPathFromEnv, SkillBinsCache } from "./runtime-skill-bins.js";
 import { scanNodeHostedSkills } from "./skills.js";
 export type { NodeHostInventory } from "./runtime-manifest.js";
 
-const DEFAULT_NODE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const WORKER_INITIALIZATION_RETRY_MS = 5_000;
 const workerLog = createSubsystemLogger("node/worker");
 
@@ -114,24 +113,6 @@ type ActiveNodeInvoke = {
 
 const MAX_PENDING_INVOKE_INPUT_BYTES = 64 * 1024;
 declare const WORKER_DEPLOY_BUILD: boolean;
-
-function ensureNodePathEnv(): string {
-  ensureOpenClawCliOnPath();
-  const current = process.env.PATH ?? "";
-  if (current.trim()) {
-    return current;
-  }
-  process.env.PATH = DEFAULT_NODE_PATH;
-  return DEFAULT_NODE_PATH;
-}
-
-async function settleNodeHostCleanup(owners: Array<Promise<unknown> | undefined>): Promise<void> {
-  const results = await Promise.allSettled(owners.filter((owner) => owner !== undefined));
-  const errors = [
-    ...new Set(results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []))),
-  ];
-  throwCollectedErrors(errors, "node-host runtime cleanup failed");
-}
 
 /** Transport-independent CLI node-host runtime shared by Gateway and app workers. */
 export async function prepareNodeHostRuntime(params?: {
@@ -282,6 +263,8 @@ export async function prepareNodeHostRuntime(params?: {
     subprocessWorkers && platform !== "win32"
       ? snapshotNodeWorkerNativeInference(config, env, platform)
       : undefined;
+  // Node-local trust boundary: only this machine's config can loosen it.
+  const execApprovalsMode = resolveNodeHostExecApprovalsMode(config.nodeHost);
   const skills =
     commandAllowlist || config.nodeHost?.skills?.enabled === false ? null : scanNodeHostedSkills();
   // node-pty's platform binary is an optional dependency. Check once, without launching a shell.
@@ -303,6 +286,7 @@ export async function prepareNodeHostRuntime(params?: {
       desktopStreamingEnabled: desktopHostConfig.enabled,
       ephemeral: params?.ephemeral === true,
       pathEnv,
+      execApprovalsMode,
     });
   const manifest = requireRequestedCommands(buildManifest(pluginNodeHost), commandAllowlist);
 
@@ -659,6 +643,7 @@ export async function prepareNodeHostRuntime(params?: {
                   ? { gatewayCloudflareAccess: gatewayConnection.cloudflareAccess }
                   : {}),
                 desktopHostConfig,
+                execApprovalsMode,
                 ...(progress ? { emitProgress: (text) => progress.write(text) } : {}),
                 installedAppsSharingEnabled,
                 pluginCommandContext,

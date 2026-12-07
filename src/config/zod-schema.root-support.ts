@@ -5,7 +5,11 @@ import { ALL_THINKING_LEVELS } from "../auto-reply/thinking.shared.js";
 import { findEdgeAuthIssue } from "../shared/gateway-edge-auth-headers.js";
 import { McpServerSchema } from "./zod-schema.mcp-server.js";
 import { MemorySearchSchema } from "./zod-schema.memory-search.js";
-import { NodeHostAgentRunsSchema, NodeHostWorkerRunsSchema } from "./zod-schema.node-host.js";
+import {
+  NodeHostAgentRunsSchema,
+  NodeHostExecApprovalsSchema,
+  NodeHostWorkerRunsSchema,
+} from "./zod-schema.node-host.js";
 import { SecretInputSchema } from "./zod-schema.secret-input.js";
 import { sensitive } from "./zod-schema.sensitive.js";
 
@@ -350,6 +354,7 @@ export const NodeHostSchema = z
       .optional(),
     agentRuns: NodeHostAgentRunsSchema,
     workerRuns: NodeHostWorkerRunsSchema,
+    execApprovals: NodeHostExecApprovalsSchema,
     browserProxy: z
       .strictObject({
         enabled: z.boolean().optional(),

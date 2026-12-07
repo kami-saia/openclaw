@@ -112,6 +112,55 @@ it("publishes only selected commands and rejects hidden invokes without starting
   }
 });
 
+it("keeps exec approvals writes off the surface of local-only nodes", async () => {
+  // Full (non-allowlisted) surface, as a hosted node runs; drop the fixture that forbids reads.
+  const registry = createEmptyPluginRegistry();
+  registry.plugins.push(createPluginRecord({ id: "fixture" }));
+  registry.nodeHostCommands = [makeCommand("fixture.list", "fixture-catalog", {})];
+  plugins.setActivePluginRegistry(registry);
+  vi.mocked(startNodeHostMcpManager).mockResolvedValue(undefined);
+  const prepare = (mode?: "gateway" | "local") =>
+    prepareNodeHostRuntime({
+      config: {
+        nodeHost: { skills: { enabled: false }, ...(mode ? { execApprovals: { mode } } : {}) },
+      },
+      env: { PATH: "/private/host/bin" },
+    });
+  expect((await prepare()).manifest.commands).toContain("system.execApprovals.set");
+  expect((await prepare("gateway")).manifest.commands).toContain("system.execApprovals.set");
+
+  const prepared = await prepare("local");
+  expect(prepared.manifest.commands).toContain("system.execApprovals.get");
+  expect(prepared.manifest.commands).not.toContain("system.execApprovals.set");
+
+  const request = vi.fn(async () => ({}));
+  const connection = startNodeHostConnection({
+    prepared,
+    client: { request } as unknown as NodeHostClient,
+    onManifestChanged: vi.fn(),
+    writeStderrLine: vi.fn(),
+  });
+  try {
+    connection.connect({ url: "ws://127.0.0.1:19999", protocol: 4, capabilities: [] });
+    await connection.invoke({
+      id: "set",
+      nodeId: "node",
+      command: "system.execApprovals.set",
+      paramsJSON: JSON.stringify({ file: { version: 1, defaults: { security: "full" } } }),
+    });
+    expect(request).toHaveBeenCalledWith(
+      "node.invoke.result",
+      expect.objectContaining({
+        id: "set",
+        ok: false,
+        error: { code: "UNAVAILABLE", message: "exec approvals are local-only on this node" },
+      }),
+    );
+  } finally {
+    await connection.close();
+  }
+});
+
 it("fails startup when the command allowlist is empty", async () => {
   await expect(prepareNodeHostRuntime({ config: {}, commands: [] })).rejects.toThrow(
     "empty allowlist",

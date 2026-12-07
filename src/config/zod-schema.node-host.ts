@@ -22,6 +22,8 @@ export const NODE_HOST_FIELD_LABELS: Record<string, string> = {
   "nodeHost.mcp.servers": "Node Host MCP Servers",
   "nodeHost.skills": "Node Host Skills",
   "nodeHost.skills.enabled": "Node Host Skills Enabled",
+  "nodeHost.execApprovals": "Node Exec Approvals",
+  "nodeHost.execApprovals.mode": "Node Exec Approvals Authority",
 };
 
 export const BrowserSnapshotDefaultsSchema = z
@@ -40,6 +42,21 @@ export const NodeHostAgentRunsSchema = z
       .optional(),
   })
   .optional();
+
+export const NODE_HOST_EXEC_APPROVALS_MODES = ["gateway", "local"] as const;
+export type NodeHostExecApprovalsMode = (typeof NODE_HOST_EXEC_APPROVALS_MODES)[number];
+
+export const NodeHostExecApprovalsSchema = z
+  .strictObject({
+    mode: z.enum(NODE_HOST_EXEC_APPROVALS_MODES).optional(),
+  })
+  .optional();
+
+export function resolveNodeHostExecApprovalsMode(
+  config: { execApprovals?: { mode?: NodeHostExecApprovalsMode } } | undefined,
+): NodeHostExecApprovalsMode {
+  return config?.execApprovals?.mode === "local" ? "local" : "gateway";
+}
 
 export const NodeHostWorkerRunsSchema = z
   .strictObject({

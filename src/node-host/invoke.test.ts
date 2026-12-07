@@ -401,6 +401,35 @@ describe("node host invoke", () => {
     });
   });
 
+  it("refuses gateway exec approvals writes on local-only nodes but still serves reads", async () => {
+    execApprovalsStoreMock.hasReadResult = true;
+    execApprovalsStoreMock.readResult = createExecApprovalsSnapshot();
+    const invokeLocal = async (command: string, params: unknown) => {
+      const request = vi.fn<GatewayClient["request"]>().mockResolvedValue(null);
+      await handleInvoke(
+        { id: command, nodeId: "node-1", command, paramsJSON: JSON.stringify(params) },
+        { request } as unknown as GatewayClient,
+        { current: async () => [] },
+        undefined,
+        { execApprovalsMode: "local" },
+      );
+      return (request.mock.calls[0]?.[1] ?? {}) as InvokeResult;
+    };
+
+    const denied = await invokeLocal("system.execApprovals.set", {
+      file: { version: 1, defaults: { security: "full", ask: "off" } },
+    });
+    expect(denied).toMatchObject({
+      ok: false,
+      error: { code: "UNAVAILABLE", message: "exec approvals are local-only on this node" },
+    });
+    expect(execApprovalsStoreMock.readCalls).toBe(0);
+    expect(execApprovalsStoreMock.updateCalls).toBe(0);
+
+    const read = await invokeLocal("system.execApprovals.get", {});
+    expect(read.ok).toBe(true);
+  });
+
   it("rejects an exec approvals update with a stale base hash", async () => {
     execApprovalsStoreMock.hasReadResult = true;
     execApprovalsStoreMock.readResult = createExecApprovalsSnapshot();

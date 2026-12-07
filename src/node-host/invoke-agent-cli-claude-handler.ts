@@ -1,9 +1,11 @@
 import type { CloudflareAccessCredentials } from "../../packages/gateway-client/src/cloudflare-access.js";
 import type { DesktopHostConfig } from "../config/types.desktop.js";
+import type { NodeHostExecApprovalsMode } from "../config/zod-schema.node-host.js";
 import { createExecApprovalPolicySnapshot } from "../infra/exec-approvals.js";
 import type { OpenClawPluginNodeHostCommandIo } from "../plugins/types.js";
 import type { OpenClawPluginNodeHostCommandContext } from "../plugins/types.node-host.js";
 import type { NodeHostClient, NodeInvokeResponder } from "./client.js";
+import { applyNodeExecApprovalsAuthority } from "./exec-approvals-authority.js";
 import {
   decodeClaudeCliNodeRunParams,
   type ClaudeCliNodeRunParams,
@@ -26,6 +28,8 @@ export type NodeHostInvokeRuntime = {
   gatewayCloudflareAccess?: CloudflareAccessCredentials;
   desktopHostConfig?: DesktopHostConfig;
   emitProgress?: (text: string) => Promise<void>;
+  /** Node-local exec approvals authority; "local" refuses Gateway writes. */
+  execApprovalsMode?: NodeHostExecApprovalsMode;
 };
 
 const CLAUDE_NODE_AUTH_INPUTS = [
@@ -127,7 +131,12 @@ export async function handleClaudeCliNodeInvoke(params: {
       ...(request.agentId ? { agentId: request.agentId } : {}),
       ...(request.sessionKey ? { sessionKey: request.sessionKey } : {}),
       ...(request.systemRunPlan ? { systemRunPlan: request.systemRunPlan } : {}),
-      ...(request.approvalDecision ? { approvalDecision: request.approvalDecision } : {}),
+      ...(request.approvalDecision
+        ? applyNodeExecApprovalsAuthority(
+            { approvalDecision: request.approvalDecision },
+            params.runtime.execApprovalsMode,
+          )
+        : {}),
       timeoutMs: request.timeoutMs,
     },
     skillBins: params.skillBins,

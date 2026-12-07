@@ -40,6 +40,7 @@ import { sanitizeHostExecEnv } from "../infra/host-env-security.js";
 import {
   NODE_AGENT_CLI_CLAUDE_RUN_COMMAND,
   NODE_DEVICE_APPS_COMMAND,
+  NODE_EXEC_APPROVALS_SET_COMMAND,
   NODE_FS_LIST_DIR_COMMAND,
   NODE_MCP_TOOLS_CALL_COMMAND,
   NODE_TERMINAL_UPLOAD_COMMAND,
@@ -52,6 +53,7 @@ import { captureOpenClawStateWorkerContext } from "../state/openclaw-state-worke
 import { createNodeInvokeResponder, type NodeHostClient } from "./client.js";
 import { invokeNodeWorkerComputerCommand, type NodeWorkerComputer } from "./computer-command.js";
 import { invokeNodeDesktopStream } from "./desktop-stream-command.js";
+import { applyNodeExecApprovalsAuthority } from "./exec-approvals-authority.js";
 import {
   handleClaudeCliNodeInvoke,
   type NodeHostInvokeRuntime,
@@ -368,7 +370,13 @@ export async function handleInvoke(
       return;
     }
 
-    if (command === "system.execApprovals.set") {
+    if (command === NODE_EXEC_APPROVALS_SET_COMMAND) {
+      // The manifest already omits this command in local mode; refuse here too so
+      // a Gateway sending it unadvertised cannot rewrite the node's approvals.
+      if (runtime.execApprovalsMode === "local") {
+        await response.error("UNAVAILABLE", "exec approvals are local-only on this node");
+        return;
+      }
       const assertCurrent = () => runtime.signal?.throwIfAborted();
       let params: SystemExecApprovalsSetParams;
       let normalized: ExecApprovalsFile;
@@ -638,7 +646,7 @@ export async function handleInvoke(
     }
 
     await handleSystemRunInvoke({
-      params,
+      params: applyNodeExecApprovalsAuthority(params, runtime.execApprovalsMode),
       skillBins,
       signal: runtime.signal,
       runCommand,
