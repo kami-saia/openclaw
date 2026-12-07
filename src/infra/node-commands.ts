@@ -66,10 +66,11 @@ export function filterPublicNodeCommands(commands: readonly string[]): string[] 
 // invoke idle, so both processes share this timeout contract.
 export const NODE_DUPLEX_INVOKE_IDLE_TIMEOUT_MS = 30_000;
 
+export const NODE_EXEC_APPROVALS_GET_COMMAND = "system.execApprovals.get";
 export const NODE_EXEC_APPROVALS_SET_COMMAND = "system.execApprovals.set";
 
 export const NODE_EXEC_APPROVALS_COMMANDS = [
-  "system.execApprovals.get",
+  NODE_EXEC_APPROVALS_GET_COMMAND,
   NODE_EXEC_APPROVALS_SET_COMMAND,
 ] as const;
 

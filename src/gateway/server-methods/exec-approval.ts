@@ -23,7 +23,6 @@ import {
 import { normalizeExecAsk, normalizeExecSecurity } from "../../infra/exec-approvals-core.js";
 import {
   DEFAULT_EXEC_APPROVAL_TIMEOUT_MS,
-  normalizeExecApprovalUnavailableDecisions,
   resolveExecApprovalRequestAllowedDecisions,
 } from "../../infra/exec-approvals.js";
 import {
@@ -62,6 +61,7 @@ import {
   respondPendingApprovalLookupError,
   resolvePendingApprovalRecord,
 } from "./approval-shared.js";
+import { execApprovalUnavailableDecisions } from "./exec-approval-node-decisions.js";
 import type { GatewayRequestContext, GatewayRequestHandlers } from "./types.js";
 import { assertValidParams, defineValidatedGatewayHandler } from "./validation.js";
 
@@ -255,9 +255,7 @@ export function createExecApprovalHandlers(
           rejectRequest("approval id already pending");
           return;
         }
-        const unavailableDecisions = normalizeExecApprovalUnavailableDecisions(
-          p.unavailableDecisions,
-        );
+        const unavailableDecisions = execApprovalUnavailableDecisions(p, context.nodeRegistry);
         // Record the cron fact where it happens: the cron run owner registered
         // its job identity for this active run; a matching gateway-host request
         // carries it so an allow-always resolution can mint a standing grant
