@@ -1,7 +1,10 @@
 /** The node-local command surface owns both advertised commands and their capabilities. */
 import type { NodePluginToolDescriptor } from "../../packages/gateway-protocol/src/schema/nodes.js";
 import { SYSTEM_RUN_EXECUTION_CONTEXT_CAPABILITY } from "../../packages/gateway-protocol/src/system-run-execution-context.js";
-import type { NodeHostExecApprovalsMode } from "../config/zod-schema.node-host.js";
+import {
+  nodeOwnsExecApprovals,
+  type NodeHostExecApprovalsMode,
+} from "../config/zod-schema.node-host.js";
 import { NODE_CLAUDE_SKILLS_CAPABILITY } from "../infra/node-claude-skill-protocol.js";
 import {
   NODE_AGENT_CLI_CLAUDE_RUN_COMMAND,
@@ -58,7 +61,8 @@ export function buildNodeHostManifest(params: {
         ...NODE_SYSTEM_RUN_COMMANDS,
         ...NODE_EXEC_APPROVALS_COMMANDS.filter(
           (command) =>
-            params.execApprovalsMode !== "local" || command !== NODE_EXEC_APPROVALS_SET_COMMAND,
+            !nodeOwnsExecApprovals(params.execApprovalsMode) ||
+            command !== NODE_EXEC_APPROVALS_SET_COMMAND,
         ),
         NODE_FS_LIST_DIR_COMMAND,
         NODE_TERMINAL_UPLOAD_COMMAND,

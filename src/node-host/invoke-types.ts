@@ -26,6 +26,8 @@ export type SystemRunParams = {
   approved?: boolean | null;
   approvalDecision?: string | null;
   approvalSource?: string | null;
+  /** Phone-signed approval, honored only in signed approvals mode. */
+  approvalSignature?: unknown;
   runId?: string | null;
   suppressNotifyOnExit?: boolean | null;
 };

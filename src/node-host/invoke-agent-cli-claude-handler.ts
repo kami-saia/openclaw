@@ -6,6 +6,7 @@ import type { OpenClawPluginNodeHostCommandIo } from "../plugins/types.js";
 import type { OpenClawPluginNodeHostCommandContext } from "../plugins/types.node-host.js";
 import type { NodeHostClient, NodeInvokeResponder } from "./client.js";
 import { applyNodeExecApprovalsAuthority } from "./exec-approvals-authority.js";
+import { applySignedExecApprovalGate } from "./exec-approvals-signed-gate.js";
 import {
   decodeClaudeCliNodeRunParams,
   type ClaudeCliNodeRunParams,
@@ -13,7 +14,8 @@ import {
 } from "./invoke-agent-cli-claude-params.js";
 import { runClaudeCliNodeCommand } from "./invoke-agent-cli-claude.js";
 import { buildSystemRunApprovalPlan } from "./invoke-system-run-plan.js";
-import { handleSystemRunInvoke, resolveEffectiveSystemRunExecPolicy } from "./invoke-system-run.js";
+import { resolveEffectiveSystemRunExecPolicy } from "./invoke-system-run-policy.js";
+import { handleSystemRunInvoke } from "./invoke-system-run.js";
 import type { NodeInvokeRequestPayload, RunResult } from "./invoke-types.js";
 import type { SkillBinsProvider } from "./runtime-skill-bins.js";
 
@@ -120,10 +122,10 @@ export async function handleClaudeCliNodeInvoke(params: {
     }),
   };
   let runResult: RunResult | undefined;
-  await handleSystemRunInvoke({
-    // The command-specific validator is the execution boundary. Approval sees
-    // every caller-supplied executable argument. The node adds its own prompt,
-    // verified resources, and invocation-only MCP proxy after approval.
+  // The command-specific validator is the execution boundary. Approval sees
+  // every caller-supplied executable argument. The node adds its own prompt,
+  // verified resources, and invocation-only MCP proxy after approval.
+  const gated = await applySignedExecApprovalGate({
     params: {
       command: approvalCommand,
       ...(request.cwd ? { cwd: request.cwd } : {}),
@@ -137,8 +139,20 @@ export async function handleClaudeCliNodeInvoke(params: {
             params.runtime.execApprovalsMode,
           )
         : {}),
+      ...(request.approvalSignature !== undefined
+        ? { approvalSignature: request.approvalSignature }
+        : {}),
       timeoutMs: request.timeoutMs,
     },
+    mode: params.runtime.execApprovalsMode,
+  });
+  if (!gated.ok) {
+    await params.response.error("INVALID_REQUEST", gated.message);
+    return;
+  }
+  await handleSystemRunInvoke({
+    params: gated.params,
+    signedMode: params.runtime.execApprovalsMode === "signed",
     skillBins: params.skillBins,
     runCommand: async (approvalArgv, cwd, env, timeoutMs, _signal, assertCurrent) => {
       const childEnv = { ...env };

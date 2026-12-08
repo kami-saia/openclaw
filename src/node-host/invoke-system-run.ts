@@ -8,7 +8,6 @@ import {
 import { sliceUtf16Safe } from "@openclaw/normalization-core/utf16-slice";
 import type { NodePermissionDetails } from "../../packages/gateway-protocol/src/node-permissions.js";
 import { validateSystemRunExecutionContext } from "../../packages/gateway-protocol/src/system-run-execution-context.js";
-import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { describeInterpreterInlineEval } from "../infra/command-analysis/inline-eval.js";
 import { detectInlineEvalInSegments } from "../infra/command-analysis/risks.js";
 import { createDedupeCache } from "../infra/dedupe.js";
@@ -18,12 +17,10 @@ import {
   createExecApprovalPolicySnapshot,
   hasDurableExecApproval,
   isExecApprovalPolicySnapshotCurrent,
-  maxAsk,
   minSecurity,
   resolveApprovalAuditTrustPath,
   resolveAllowAlwaysPersistenceDecision,
   resolveDurableExecApprovalRequirement,
-  resolveExecApprovalsLocked,
   type ExecApprovalUsageAuthorization,
 } from "../infra/exec-approvals.js";
 import { planExecAuthorization } from "../infra/exec-authorization-plan.js";
@@ -66,11 +63,7 @@ import {
   captureApprovedCwdSnapshot,
 } from "../infra/system-run-cwd-binding.js";
 import { logWarn } from "../logger.js";
-import {
-  evaluateSystemRunPolicy,
-  resolveExecApprovalDecision,
-  resolveNodeExecConfigPolicy,
-} from "./exec-policy.js";
+import { evaluateSystemRunPolicy, resolveExecApprovalDecision } from "./exec-policy.js";
 import type { runCommand } from "./invoke-run-command.js";
 import {
   applyOutputTruncation,
@@ -89,6 +82,7 @@ import {
   hardenApprovedExecutionPaths,
   revalidateApprovedExecutionPaths,
 } from "./invoke-system-run-plan.js";
+import { resolveEffectiveSystemRunExecPolicy } from "./invoke-system-run-policy.js";
 import type { ExecEventPayload, RunResult, SystemRunParams } from "./invoke-types.js";
 import type { SkillBinsProvider } from "./runtime-skill-bins.js";
 
@@ -115,28 +109,6 @@ function warnWritableTrustedDirOnce(message: string): void {
   logWarn(message);
 }
 
-export async function resolveEffectiveSystemRunExecPolicy(params: {
-  cfg: OpenClawConfig;
-  agentId: string | undefined;
-  requireSocket: boolean;
-}) {
-  const modePolicy = resolveNodeExecConfigPolicy(params);
-  const { agentExec, globalExec } = modePolicy;
-  const approvals = await resolveExecApprovalsLocked(params.agentId, {
-    security: modePolicy.security,
-    ask: modePolicy.ask,
-    requireSocket: params.requireSocket,
-  });
-  return {
-    agentExec,
-    globalExec,
-    approvals,
-    security: minSecurity(modePolicy.security, approvals.agent.security),
-    ask: maxAsk(modePolicy.ask, approvals.agent.ask),
-    autoReview: modePolicy.autoReview,
-  };
-}
-
 type HandleSystemRunInvokeOptions = {
   params: SystemRunParams;
   skillBins: SkillBinsProvider;
@@ -146,6 +118,7 @@ type HandleSystemRunInvokeOptions = {
   sendNodeEvent?: (event: string, payload: ExecEventPayload) => Promise<void>;
   sendInvokeResult: (result: SystemRunInvokeResult) => Promise<void>;
   preferMacAppExecHost: boolean;
+  signedMode?: boolean;
 };
 
 async function sendSystemRunCompleted(
@@ -337,6 +310,7 @@ async function evaluateSystemRunPolicyPhase(
     cfg,
     agentId: parsed.agentId,
     requireSocket: opts.preferMacAppExecHost,
+    signedMode: opts.signedMode,
   });
   const { agentExec, globalExec, approvals } = effectivePolicy;
   const currentPolicySnapshot = createExecApprovalPolicySnapshot({
@@ -359,7 +333,7 @@ async function evaluateSystemRunPolicyPhase(
     ? minSecurity(baseSecurity, approvals.agent.askFallback)
     : baseSecurity;
   const ask = fallbackRequest ? "off" : effectivePolicy.ask;
-  const autoAllowSkills = approvals.agent.autoAllowSkills;
+  const autoAllowSkills = !opts.signedMode && approvals.agent.autoAllowSkills;
   const { safeBins, safeBinProfiles, trustedSafeBinDirs } = await resolveExecSafeBinRuntimePolicy({
     global: cfg.tools?.exec,
     local: agentExec,

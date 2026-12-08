@@ -43,7 +43,7 @@ export const NodeHostAgentRunsSchema = z
   })
   .optional();
 
-export const NODE_HOST_EXEC_APPROVALS_MODES = ["gateway", "local"] as const;
+export const NODE_HOST_EXEC_APPROVALS_MODES = ["gateway", "local", "signed"] as const;
 export type NodeHostExecApprovalsMode = (typeof NODE_HOST_EXEC_APPROVALS_MODES)[number];
 
 export const NodeHostExecApprovalsSchema = z
@@ -55,7 +55,13 @@ export const NodeHostExecApprovalsSchema = z
 export function resolveNodeHostExecApprovalsMode(
   config: { execApprovals?: { mode?: NodeHostExecApprovalsMode } } | undefined,
 ): NodeHostExecApprovalsMode {
-  return config?.execApprovals?.mode === "local" ? "local" : "gateway";
+  const mode = config?.execApprovals?.mode;
+  return mode && NODE_HOST_EXEC_APPROVALS_MODES.includes(mode) ? mode : "gateway";
+}
+
+/** Every mode except "gateway" keeps the approvals file under this node's control. */
+export function nodeOwnsExecApprovals(mode: NodeHostExecApprovalsMode | undefined): boolean {
+  return mode !== undefined && mode !== "gateway";
 }
 
 export const NodeHostWorkerRunsSchema = z

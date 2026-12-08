@@ -173,6 +173,8 @@ const loaders = {
     ),
   nodeWorker: () =>
     import("../node-host/node-worker-journal.worker.js").then((m) => m.nodeWorkerJournalOperations),
+  nodeApprovers: () =>
+    import("../node-host/node-approvers.worker.js").then((m) => m.nodeApproverOperations),
   channelIngress: () =>
     import("../channels/message/ingress-queue.worker.js").then((m) => m.channelIngressOperations),
   channelPairing: () =>

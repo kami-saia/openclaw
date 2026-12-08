@@ -374,7 +374,7 @@ export const RUNTIME_FIELD_HELP: Record<string, string> = {
   "nodeHost.execApprovals":
     "Controls how much this headless node host trusts its paired gateway with exec approvals. Restart the node host after changing this section.",
   "nodeHost.execApprovals.mode":
-    'Who may change this node\'s exec approvals: "gateway" (default) lets the paired gateway replace the approvals file and persist allow-always grants; "local" keeps the approvals file editable only on this machine (for example with openclaw approvals), stops advertising system.execApprovals.set, and treats gateway-forwarded allow-always as allow-once.',
+    'Who may change this node\'s exec approvals: "gateway" (default) lets the paired gateway replace the approvals file and persist allow-always grants; "local" keeps the approvals file editable only on this machine (for example with openclaw approvals), stops advertising system.execApprovals.set, and treats gateway-forwarded allow-always as allow-once; "signed" is local plus: system.run executes an approval only when it carries a signature from an approver enrolled on this node (openclaw node approvers), a signed allow-always is persisted, and gateway env overrides, skill auto-allow, and node-side auto-review are refused.',
   attachments:
     "Top-level retention behavior shared across providers and tools that persist media. Use ttlHours when general staged media needs bounded cleanup.",
   "attachments.ttlHours":

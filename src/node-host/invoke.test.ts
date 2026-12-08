@@ -430,6 +430,28 @@ describe("node host invoke", () => {
     expect(read.ok).toBe(true);
   });
 
+  it("refuses gateway env overrides before system.run on signed nodes", async () => {
+    const request = vi.fn<GatewayClient["request"]>().mockResolvedValue(null);
+    const params = {
+      command: ["echo", "ok"],
+      env: { LD_PRELOAD: "/tmp/x.so" },
+      approved: true,
+      approvalDecision: "allow-always",
+    };
+    await handleInvoke(
+      { id: "run", nodeId: "node-1", command: "system.run", paramsJSON: JSON.stringify(params) },
+      { request } as unknown as GatewayClient,
+      { current: async () => [] },
+      undefined,
+      { execApprovalsMode: "signed" },
+    );
+    const result = (request.mock.calls[0]?.[1] ?? {}) as InvokeResult;
+    expect(result).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("env overrides are refused") },
+    });
+  });
+
   it("rejects an exec approvals update with a stale base hash", async () => {
     execApprovalsStoreMock.hasReadResult = true;
     execApprovalsStoreMock.readResult = createExecApprovalsSnapshot();

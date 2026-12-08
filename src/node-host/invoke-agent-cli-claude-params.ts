@@ -118,6 +118,7 @@ const ALLOWED_PARAMS = new Set([
   "agentId",
   "sessionKey",
   "approvalDecision",
+  "approvalSignature",
   "systemRunPlan",
   "idleTimeoutMs",
   "timeoutMs",
@@ -284,6 +285,9 @@ export async function decodeClaudeCliNodeRunParams(raw?: string | null) {
     ...(agentId ? { agentId } : {}),
     ...(sessionKey ? { sessionKey } : {}),
     ...(approvalDecision ? { approvalDecision } : {}),
+    ...(value.approvalSignature !== undefined
+      ? { approvalSignature: value.approvalSignature }
+      : {}),
     ...(systemRunPlan ? { systemRunPlan: systemRunPlan as SystemRunApprovalPlan } : {}),
     ...(cwd ? { cwd } : {}),
     ...(env ? { env } : {}),

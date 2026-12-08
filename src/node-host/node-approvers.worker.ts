@@ -1,0 +1,316 @@
+/** Node-local approver keys, pairing challenge, and replay cache (signed approvals mode). */
+import crypto from "node:crypto";
+import { updateConfigMachineStateInDatabase } from "../state/config-machine-state-write.js";
+import { readConfigMachineStateRowInDatabase } from "../state/config-machine-state.js";
+import type { WorkerWriteOperationContext } from "../state/worker-operation-registry.js";
+import {
+  approverIdForPublicKey,
+  normalizeApproverPublicKey,
+  verifySignedExecApproval,
+  type ExecApprovalSignature,
+  type ExecApprover,
+  type SignedApprovalRequest,
+  type SignedApprovalVerification,
+} from "./exec-approval-signature.js";
+
+export const NODE_APPROVERS_STATE_KEY = "nodeHost.approvers";
+export const NODE_APPROVERS_PAIRING_STATE_KEY = "nodeHost.approvers.pairing";
+export const NODE_APPROVER_PAIRING_TTL_MS = 5 * 60_000;
+export const NODE_APPROVER_PAIRING_MAX_FAILURES = 5;
+const ENROLL_MAC_DOMAIN = "openclaw-node-approver-enroll-v1\0";
+const MAX_APPROVERS = 16;
+
+type ApproversState = {
+  version: 1;
+  approvers: ExecApprover[];
+  /** approvalId -> expiresAt; pruned on every write. */
+  used: Record<string, number>;
+};
+
+type PairingState = {
+  version: 1;
+  nodeId: string;
+  code: string;
+  expiresAtMs: number;
+  failures: number;
+};
+
+export type NodeApproverEnrollResult =
+  | { ok: true; approver: ExecApprover }
+  | { ok: false; reason: string };
+
+function normalizeState(stored: ApproversState | undefined): ApproversState {
+  return {
+    version: 1,
+    approvers: Array.isArray(stored?.approvers) ? stored.approvers : [],
+    used: stored?.used && typeof stored.used === "object" ? stored.used : {},
+  };
+}
+
+function pruneUsed(used: Record<string, number>, nowMs: number): Record<string, number> {
+  return Object.fromEntries(Object.entries(used).filter(([, expiresAt]) => expiresAt > nowMs));
+}
+
+/** HMAC the phone computes over its public key and the node id it scanned. */
+export function computeApproverEnrollMac(params: {
+  code: string;
+  publicKey: string;
+  nodeId: string;
+}): string {
+  return crypto
+    .createHmac("sha256", Buffer.from(params.code, "base64url"))
+    .update(ENROLL_MAC_DOMAIN)
+    .update(params.nodeId, "utf8")
+    .update("\0")
+    .update(Buffer.from(params.publicKey, "base64"))
+    .digest("base64");
+}
+
+function macMatches(expected: string, actual: string): boolean {
+  const a = Buffer.from(expected, "base64");
+  const b = Buffer.from(actual, "base64");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function addApprover(
+  state: ApproversState,
+  publicKey: string,
+  label: string | undefined,
+  nowMs: number,
+): { state: ApproversState; approver: ExecApprover } {
+  const normalized = normalizeApproverPublicKey(publicKey);
+  const id = approverIdForPublicKey(normalized);
+  const existing = state.approvers.find((entry) => entry.id === id);
+  if (existing) {
+    return { state, approver: existing };
+  }
+  if (state.approvers.length >= MAX_APPROVERS) {
+    throw new Error("too many approvers enrolled; remove one first");
+  }
+  const approver: ExecApprover = {
+    id,
+    publicKey: normalized,
+    ...(label?.trim() ? { label: label.trim().slice(0, 64) } : {}),
+    addedAtMs: nowMs,
+  };
+  return { state: { ...state, approvers: [...state.approvers, approver] }, approver };
+}
+
+function listApprovers(_input: Record<string, never>, context: WorkerWriteOperationContext) {
+  return context.write(
+    ({ db }) => {
+      const row = readConfigMachineStateRowInDatabase(db, NODE_APPROVERS_STATE_KEY);
+      return normalizeState(row ? (JSON.parse(row.value_json) as ApproversState) : undefined)
+        .approvers;
+    },
+    { operationLabel: "node-approvers.list" },
+  );
+}
+
+function addApproverOp(
+  input: { publicKey: string; label?: string; nowMs: number },
+  context: WorkerWriteOperationContext,
+): ExecApprover {
+  return context.write(
+    ({ db }) => {
+      let approver: ExecApprover | undefined;
+      updateConfigMachineStateInDatabase<ApproversState>(
+        db,
+        NODE_APPROVERS_STATE_KEY,
+        (stored) => {
+          const result = addApprover(
+            normalizeState(stored),
+            input.publicKey,
+            input.label,
+            input.nowMs,
+          );
+          approver = result.approver;
+          return { ...result.state, used: pruneUsed(result.state.used, input.nowMs) };
+        },
+        input.nowMs,
+      );
+      return approver as ExecApprover;
+    },
+    { operationLabel: "node-approvers.add" },
+  );
+}
+
+function removeApprover(
+  input: { id: string; nowMs: number },
+  context: WorkerWriteOperationContext,
+): boolean {
+  return context.write(
+    ({ db }) => {
+      let removed = false;
+      updateConfigMachineStateInDatabase<ApproversState>(
+        db,
+        NODE_APPROVERS_STATE_KEY,
+        (stored) => {
+          const state = normalizeState(stored);
+          const approvers = state.approvers.filter((entry) => entry.id !== input.id);
+          removed = approvers.length !== state.approvers.length;
+          return { ...state, approvers, used: pruneUsed(state.used, input.nowMs) };
+        },
+        input.nowMs,
+      );
+      return removed;
+    },
+    { operationLabel: "node-approvers.remove" },
+  );
+}
+
+function beginPairing(
+  input: { nodeId: string; code: string; nowMs: number },
+  context: WorkerWriteOperationContext,
+): { expiresAtMs: number } {
+  const expiresAtMs = input.nowMs + NODE_APPROVER_PAIRING_TTL_MS;
+  context.write(
+    ({ db }) =>
+      updateConfigMachineStateInDatabase<PairingState>(
+        db,
+        NODE_APPROVERS_PAIRING_STATE_KEY,
+        () => ({ version: 1, nodeId: input.nodeId, code: input.code, expiresAtMs, failures: 0 }),
+        input.nowMs,
+      ),
+    { operationLabel: "node-approvers.pair" },
+  );
+  return { expiresAtMs };
+}
+
+function cancelPairing(
+  input: { code: string; nowMs: number },
+  context: WorkerWriteOperationContext,
+) {
+  context.write(
+    ({ db }) =>
+      updateConfigMachineStateInDatabase<PairingState>(
+        db,
+        NODE_APPROVERS_PAIRING_STATE_KEY,
+        (stored) => (stored?.code === input.code ? undefined : stored),
+        input.nowMs,
+      ),
+    { operationLabel: "node-approvers.pair-cancel" },
+  );
+}
+
+/** Enroll and close the pairing window in one write transaction. */
+function enrollApprover(
+  input: { nodeId: string; publicKey: string; mac: string; label?: string; nowMs: number },
+  context: WorkerWriteOperationContext,
+): NodeApproverEnrollResult {
+  try {
+    normalizeApproverPublicKey(input.publicKey);
+  } catch {
+    return { ok: false, reason: "approver public key is not a P-256 SPKI key" };
+  }
+  return context.write(
+    ({ db }) => {
+      let outcome: NodeApproverEnrollResult = { ok: false, reason: "no approver pairing is open" };
+      let accepted = false;
+      updateConfigMachineStateInDatabase<PairingState>(
+        db,
+        NODE_APPROVERS_PAIRING_STATE_KEY,
+        (pairing) => {
+          if (!pairing || pairing.expiresAtMs <= input.nowMs || pairing.nodeId !== input.nodeId) {
+            return undefined;
+          }
+          const expected = computeApproverEnrollMac({
+            code: pairing.code,
+            publicKey: input.publicKey,
+            nodeId: pairing.nodeId,
+          });
+          if (!macMatches(expected, input.mac)) {
+            const failures = pairing.failures + 1;
+            outcome = { ok: false, reason: "approver pairing code does not match" };
+            return failures >= NODE_APPROVER_PAIRING_MAX_FAILURES
+              ? undefined
+              : { ...pairing, failures };
+          }
+          accepted = true;
+          return undefined;
+        },
+        input.nowMs,
+      );
+      if (!accepted) {
+        return outcome;
+      }
+      let approver: ExecApprover | undefined;
+      const row = readConfigMachineStateRowInDatabase(db, NODE_APPROVERS_STATE_KEY);
+      const current = normalizeState(
+        row ? (JSON.parse(row.value_json) as ApproversState) : undefined,
+      );
+      if (current.approvers.length >= MAX_APPROVERS) {
+        // The window still closes: a valid code was spent.
+        return { ok: false, reason: "too many approvers enrolled; remove one first" };
+      }
+      updateConfigMachineStateInDatabase<ApproversState>(
+        db,
+        NODE_APPROVERS_STATE_KEY,
+        (stored) => {
+          const result = addApprover(
+            normalizeState(stored),
+            input.publicKey,
+            input.label,
+            input.nowMs,
+          );
+          approver = result.approver;
+          return { ...result.state, used: pruneUsed(result.state.used, input.nowMs) };
+        },
+        input.nowMs,
+      );
+      return { ok: true, approver: approver as ExecApprover };
+    },
+    { operationLabel: "node-approvers.enroll" },
+  );
+}
+
+/** Verify a relayed approval and burn its approvalId in the same transaction. */
+function authorizeSignedApproval(
+  input: {
+    signature: ExecApprovalSignature;
+    nodeId: string;
+    request: SignedApprovalRequest;
+    nowMs: number;
+  },
+  context: WorkerWriteOperationContext,
+): SignedApprovalVerification {
+  return context.write(
+    ({ db }) => {
+      let result: SignedApprovalVerification = { ok: false, reason: "no approvers enrolled" };
+      updateConfigMachineStateInDatabase<ApproversState>(
+        db,
+        NODE_APPROVERS_STATE_KEY,
+        (stored) => {
+          if (!stored) {
+            return undefined;
+          }
+          const state = normalizeState(stored);
+          const used = pruneUsed(state.used, input.nowMs);
+          result = verifySignedExecApproval({ ...input, approvers: state.approvers });
+          if (!result.ok) {
+            return stored;
+          }
+          if (Object.hasOwn(used, result.payload.approvalId)) {
+            result = { ok: false, reason: "signed approval already used" };
+            return stored;
+          }
+          used[result.payload.approvalId] = result.payload.expiresAt;
+          return { ...state, used };
+        },
+        input.nowMs,
+      );
+      return result;
+    },
+    { operationLabel: "node-approvers.authorize" },
+  );
+}
+
+export const nodeApproverOperations = {
+  "nodeApprovers.list": listApprovers,
+  "nodeApprovers.add": addApproverOp,
+  "nodeApprovers.remove": removeApprover,
+  "nodeApprovers.pair": beginPairing,
+  "nodeApprovers.pairCancel": cancelPairing,
+  "nodeApprovers.enroll": enrollApprover,
+  "nodeApprovers.authorize": authorizeSignedApproval,
+};

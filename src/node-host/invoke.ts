@@ -53,7 +53,11 @@ import { captureOpenClawStateWorkerContext } from "../state/openclaw-state-worke
 import { createNodeInvokeResponder, type NodeHostClient } from "./client.js";
 import { invokeNodeWorkerComputerCommand, type NodeWorkerComputer } from "./computer-command.js";
 import { invokeNodeDesktopStream } from "./desktop-stream-command.js";
-import { applyNodeExecApprovalsAuthority } from "./exec-approvals-authority.js";
+import {
+  applyNodeExecApprovalsAuthority,
+  nodeOwnsExecApprovals,
+} from "./exec-approvals-authority.js";
+import { applySignedExecApprovalGate } from "./exec-approvals-signed-gate.js";
 import {
   handleClaudeCliNodeInvoke,
   type NodeHostInvokeRuntime,
@@ -67,7 +71,8 @@ import {
   buildSystemRunApprovalPlan,
   buildSystemRunPrepareCoverageEnv,
 } from "./invoke-system-run-plan.js";
-import { handleSystemRunInvoke, resolveEffectiveSystemRunExecPolicy } from "./invoke-system-run.js";
+import { resolveEffectiveSystemRunExecPolicy } from "./invoke-system-run-policy.js";
+import { handleSystemRunInvoke } from "./invoke-system-run.js";
 import type { NodeInvokeRequestPayload, SystemRunParams } from "./invoke-types.js";
 import { NodeHostMcpError, type NodeHostMcpManager } from "./mcp.js";
 import { buildNodeEventParams } from "./node-event-params.js";
@@ -373,7 +378,7 @@ export async function handleInvoke(
     if (command === NODE_EXEC_APPROVALS_SET_COMMAND) {
       // The manifest already omits this command in local mode; refuse here too so
       // a Gateway sending it unadvertised cannot rewrite the node's approvals.
-      if (runtime.execApprovalsMode === "local") {
+      if (nodeOwnsExecApprovals(runtime.execApprovalsMode)) {
         await response.error("UNAVAILABLE", "exec approvals are local-only on this node");
         return;
       }
@@ -645,8 +650,17 @@ export async function handleInvoke(
       return;
     }
 
-    await handleSystemRunInvoke({
+    const gated = await applySignedExecApprovalGate({
       params: applyNodeExecApprovalsAuthority(params, runtime.execApprovalsMode),
+      mode: runtime.execApprovalsMode,
+    });
+    if (!gated.ok) {
+      await response.error("INVALID_REQUEST", gated.message);
+      return;
+    }
+    await handleSystemRunInvoke({
+      params: gated.params,
+      signedMode: runtime.execApprovalsMode === "signed",
       skillBins,
       signal: runtime.signal,
       runCommand,
