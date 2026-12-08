@@ -69,6 +69,9 @@ export const NODE_DUPLEX_INVOKE_IDLE_TIMEOUT_MS = 30_000;
 export const NODE_EXEC_APPROVALS_GET_COMMAND = "system.execApprovals.get";
 export const NODE_EXEC_APPROVALS_SET_COMMAND = "system.execApprovals.set";
 
+/** Signed-approvals mode only: the phone pins its key with the code from this machine's QR. */
+export const NODE_APPROVERS_ENROLL_COMMAND = "system.approvers.enroll";
+
 export const NODE_EXEC_APPROVALS_COMMANDS = [
   NODE_EXEC_APPROVALS_GET_COMMAND,
   NODE_EXEC_APPROVALS_SET_COMMAND,
@@ -79,6 +82,7 @@ const NODE_ADMIN_ONLY_INVOKE_COMMANDS = [
   ...NODE_BROWSER_PROXY_COMMANDS,
   NODE_FS_LIST_DIR_COMMAND,
   NODE_TERMINAL_UPLOAD_COMMAND,
+  NODE_APPROVERS_ENROLL_COMMAND,
 ] as const;
 
 const NODE_ADMIN_ONLY_INVOKE_COMMAND_SET = new Set<string>(NODE_ADMIN_ONLY_INVOKE_COMMANDS);

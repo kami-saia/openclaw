@@ -498,6 +498,24 @@ before prompting. The later approved `system.run` forward reuses that stored
 plan, so edits to command/cwd/session fields after the approval request was
 created are rejected instead of changing what the node executes.
 
+### Signed approvals (phone keys)
+
+With `nodeHost.execApprovalsMode: "signed"`, the node runs nothing that needs
+approval unless a pinned phone key signed that exact command. The Gateway
+cannot approve on its own and cannot change the policy.
+
+```bash
+openclaw node approvers pair     # one-time QR, open for 5 minutes, closes after one phone
+openclaw node approvers list
+openclaw node approvers remove <id>
+openclaw node approvers add --public-key <base64 SPKI> --label laptop
+```
+
+The QR carries this node's ID and a one-time code. The phone answers through
+`system.approvers.enroll` with its P-256 public key and an HMAC of that key
+under the code, so the Gateway relays the enrollment but cannot forge or swap
+it. Five wrong attempts burn the code.
+
 ## Related
 
 - [CLI reference](/cli)

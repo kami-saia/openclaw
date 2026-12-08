@@ -33,7 +33,14 @@ type PairingState = {
   code: string;
   expiresAtMs: number;
   failures: number;
+  /** Set once the window closes, so the pairing CLI can tell the outcome; the CLI deletes the row. */
+  closed?: { outcome: "enrolled"; approverId: string } | { outcome: "failed" };
 };
+
+export type NodeApproverPairingStatus =
+  | { state: "open"; expiresAtMs: number }
+  | { state: "enrolled"; approverId: string }
+  | { state: "failed" | "expired" | "gone" };
 
 export type NodeApproverEnrollResult =
   | { ok: true; approver: ExecApprover }
@@ -193,13 +200,38 @@ function cancelPairing(
   );
 }
 
+function pairingStatus(
+  input: { code: string; nowMs: number },
+  context: WorkerWriteOperationContext,
+): NodeApproverPairingStatus {
+  return context.write(
+    ({ db }) => {
+      const row = readConfigMachineStateRowInDatabase(db, NODE_APPROVERS_PAIRING_STATE_KEY);
+      const pairing = row ? (JSON.parse(row.value_json) as PairingState) : undefined;
+      if (pairing?.code !== input.code) {
+        return { state: "gone" };
+      }
+      if (pairing.closed) {
+        return pairing.closed.outcome === "enrolled"
+          ? { state: "enrolled", approverId: pairing.closed.approverId }
+          : { state: "failed" };
+      }
+      return pairing.expiresAtMs <= input.nowMs
+        ? { state: "expired" }
+        : { state: "open", expiresAtMs: pairing.expiresAtMs };
+    },
+    { operationLabel: "node-approvers.pair-status" },
+  );
+}
+
 /** Enroll and close the pairing window in one write transaction. */
 function enrollApprover(
   input: { nodeId: string; publicKey: string; mac: string; label?: string; nowMs: number },
   context: WorkerWriteOperationContext,
 ): NodeApproverEnrollResult {
+  let approverId: string;
   try {
-    normalizeApproverPublicKey(input.publicKey);
+    approverId = approverIdForPublicKey(normalizeApproverPublicKey(input.publicKey));
   } catch {
     return { ok: false, reason: "approver public key is not a P-256 SPKI key" };
   }
@@ -207,12 +239,25 @@ function enrollApprover(
     ({ db }) => {
       let outcome: NodeApproverEnrollResult = { ok: false, reason: "no approver pairing is open" };
       let accepted = false;
+      const approversRow = readConfigMachineStateRowInDatabase(db, NODE_APPROVERS_STATE_KEY);
+      const current = normalizeState(
+        approversRow ? (JSON.parse(approversRow.value_json) as ApproversState) : undefined,
+      );
+      const full =
+        current.approvers.length >= MAX_APPROVERS &&
+        !current.approvers.some((entry) => entry.id === approverId);
       updateConfigMachineStateInDatabase<PairingState>(
         db,
         NODE_APPROVERS_PAIRING_STATE_KEY,
         (pairing) => {
-          if (!pairing || pairing.expiresAtMs <= input.nowMs || pairing.nodeId !== input.nodeId) {
-            return undefined;
+          if (!pairing || pairing.closed) {
+            return pairing;
+          }
+          if (pairing.expiresAtMs <= input.nowMs) {
+            return pairing;
+          }
+          if (pairing.nodeId !== input.nodeId) {
+            return { ...pairing, closed: { outcome: "failed" } };
           }
           const expected = computeApproverEnrollMac({
             code: pairing.code,
@@ -223,11 +268,16 @@ function enrollApprover(
             const failures = pairing.failures + 1;
             outcome = { ok: false, reason: "approver pairing code does not match" };
             return failures >= NODE_APPROVER_PAIRING_MAX_FAILURES
-              ? undefined
+              ? { ...pairing, failures, closed: { outcome: "failed" } }
               : { ...pairing, failures };
           }
+          if (full) {
+            // The window still closes: a valid code was spent.
+            outcome = { ok: false, reason: "too many approvers enrolled; remove one first" };
+            return { ...pairing, closed: { outcome: "failed" } };
+          }
           accepted = true;
-          return undefined;
+          return { ...pairing, closed: { outcome: "enrolled", approverId } };
         },
         input.nowMs,
       );
@@ -235,14 +285,6 @@ function enrollApprover(
         return outcome;
       }
       let approver: ExecApprover | undefined;
-      const row = readConfigMachineStateRowInDatabase(db, NODE_APPROVERS_STATE_KEY);
-      const current = normalizeState(
-        row ? (JSON.parse(row.value_json) as ApproversState) : undefined,
-      );
-      if (current.approvers.length >= MAX_APPROVERS) {
-        // The window still closes: a valid code was spent.
-        return { ok: false, reason: "too many approvers enrolled; remove one first" };
-      }
       updateConfigMachineStateInDatabase<ApproversState>(
         db,
         NODE_APPROVERS_STATE_KEY,
@@ -311,6 +353,7 @@ export const nodeApproverOperations = {
   "nodeApprovers.remove": removeApprover,
   "nodeApprovers.pair": beginPairing,
   "nodeApprovers.pairCancel": cancelPairing,
+  "nodeApprovers.pairStatus": pairingStatus,
   "nodeApprovers.enroll": enrollApprover,
   "nodeApprovers.authorize": authorizeSignedApproval,
 };

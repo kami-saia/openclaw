@@ -48,6 +48,13 @@ export function cancelNodeApproverPairing(params: { code: string } & Env) {
   });
 }
 
+export function getNodeApproverPairingStatus(params: { code: string } & Env) {
+  return executeOpenClawStateWorker(context(params), {
+    type: "nodeApprovers.pairStatus",
+    input: { code: params.code, nowMs: Date.now() },
+  });
+}
+
 export function enrollNodeApprover(
   params: { nodeId: string; publicKey: string; mac: string; label?: string } & Env,
 ) {

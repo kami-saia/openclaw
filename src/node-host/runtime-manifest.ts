@@ -8,6 +8,7 @@ import {
 import { NODE_CLAUDE_SKILLS_CAPABILITY } from "../infra/node-claude-skill-protocol.js";
 import {
   NODE_AGENT_CLI_CLAUDE_RUN_COMMAND,
+  NODE_APPROVERS_ENROLL_COMMAND,
   NODE_DEVICE_APPS_COMMAND,
   NODE_EXEC_APPROVALS_COMMANDS,
   NODE_EXEC_APPROVALS_SET_COMMAND,
@@ -64,6 +65,7 @@ export function buildNodeHostManifest(params: {
             !nodeOwnsExecApprovals(params.execApprovalsMode) ||
             command !== NODE_EXEC_APPROVALS_SET_COMMAND,
         ),
+        ...(params.execApprovalsMode === "signed" ? [NODE_APPROVERS_ENROLL_COMMAND] : []),
         NODE_FS_LIST_DIR_COMMAND,
         NODE_TERMINAL_UPLOAD_COMMAND,
       ],

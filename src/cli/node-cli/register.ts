@@ -9,6 +9,7 @@ import { inheritOptionFromParent } from "../command-options.js";
 import { formatInvalidPortOption } from "../error-format.js";
 import { ExpectedCliError } from "../expected-cli-error.js";
 import { formatHelpExamples } from "../help-format.js";
+import { registerNodeApproversCli } from "./approvers.js";
 import { addNodeCommandOptions, createNodeWorkerCommand } from "./command-options.js";
 import { resolveNodeGatewayOptions, resolveNodePairGatewayOptions } from "./gateway-options.js";
 
@@ -237,6 +238,8 @@ export function registerNodeCli(program: Command) {
         allCommands: opts.allCommands ?? inheritOptionFromParent<boolean>(command, "allCommands"),
       });
     });
+
+  registerNodeApproversCli(node);
 
   for (const name of ["uninstall", "stop", "start", "restart"] as const) {
     node

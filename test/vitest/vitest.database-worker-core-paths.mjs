@@ -696,6 +696,7 @@ export const databaseWorkerCoreTestFiles = [
   "src/cli/node-cli/identity.test.ts",
   "src/node-host/local-id.test.ts",
   "src/node-host/node-approvers.test.ts",
+  "src/node-host/invoke-approvers.test.ts",
   "src/state/config-machine-state-write.test.ts",
   "src/state/onboarding-recommendations.test.ts",
   "src/commands/onboard-recommendations.test.ts",

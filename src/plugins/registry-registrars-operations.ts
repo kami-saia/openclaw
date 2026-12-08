@@ -9,6 +9,7 @@ import {
 } from "@openclaw/normalization-core/string-normalization";
 import { normalizePluginCliRegistrationMetadata } from "../cli/program/command-descriptor-utils.js";
 import {
+  NODE_APPROVERS_ENROLL_COMMAND,
   NODE_EXEC_APPROVALS_COMMANDS,
   isPrivateNodeInvokeCommand,
   NODE_SYSTEM_NOTIFY_COMMAND,
@@ -190,6 +191,7 @@ export function createOperationRegistrars(state: PluginRegistryState) {
   const reservedNodeHostCommands = new Set<string>([
     ...NODE_SYSTEM_RUN_COMMANDS,
     ...NODE_EXEC_APPROVALS_COMMANDS,
+    NODE_APPROVERS_ENROLL_COMMAND,
     NODE_SYSTEM_NOTIFY_COMMAND,
     ...NODE_WORKER_PRIVATE_COMMANDS,
   ]);

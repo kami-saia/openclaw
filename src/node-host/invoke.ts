@@ -39,6 +39,7 @@ import { listHostDirectories } from "../infra/host-directory-listing.js";
 import { sanitizeHostExecEnv } from "../infra/host-env-security.js";
 import {
   NODE_AGENT_CLI_CLAUDE_RUN_COMMAND,
+  NODE_APPROVERS_ENROLL_COMMAND,
   NODE_DEVICE_APPS_COMMAND,
   NODE_EXEC_APPROVALS_SET_COMMAND,
   NODE_FS_LIST_DIR_COMMAND,
@@ -62,6 +63,7 @@ import {
   handleClaudeCliNodeInvoke,
   type NodeHostInvokeRuntime,
 } from "./invoke-agent-cli-claude-handler.js";
+import { invokeNodeApproverEnroll } from "./invoke-approvers.js";
 import { invokeDeviceApps } from "./invoke-device-apps.js";
 import { boundMcpToolResultPayload } from "./invoke-mcp-result.js";
 import { decodeNodeInvokeParams as decodeParams } from "./invoke-payload.js";
@@ -340,6 +342,11 @@ export async function handleInvoke(
           error instanceof Error ? error.message : "desktop stream unavailable",
         );
       }
+      return;
+    }
+    if (command === NODE_APPROVERS_ENROLL_COMMAND) {
+      const mode = runtime.execApprovalsMode;
+      await invokeNodeApproverEnroll({ paramsJSON: frame.paramsJSON, mode, response });
       return;
     }
     if (command === "system.execApprovals.get") {
