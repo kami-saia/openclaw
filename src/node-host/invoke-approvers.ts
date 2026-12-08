@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { NodeHostExecApprovalsMode } from "../config/zod-schema.node-host.js";
 import type { NodeInvokeResponder } from "./client.js";
-import { loadNodeHostConfig } from "./config.js";
+import { loadApproverNodeId } from "./approver-node-id.js";
 import { decodeNodeInvokeParams } from "./invoke-payload.js";
 import type { enrollNodeApprover } from "./node-approvers.js";
 
@@ -34,7 +34,7 @@ export async function invokeNodeApproverEnroll(params: {
     await response.invalid(err);
     return;
   }
-  const loadNodeId = params.loadNodeId ?? (async () => (await loadNodeHostConfig())?.nodeId);
+  const loadNodeId = params.loadNodeId ?? loadApproverNodeId;
   const nodeId = await loadNodeId();
   if (!nodeId) {
     await response.error("UNAVAILABLE", "node identity unavailable for approver enrollment");

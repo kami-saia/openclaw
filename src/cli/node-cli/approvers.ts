@@ -1,6 +1,6 @@
 /** openclaw node approvers: pin the phone keys that may sign exec approvals for this node. */
 import type { Command } from "commander";
-import { loadNodeHostConfig } from "../../node-host/config.js";
+import { loadApproverNodeId } from "../../node-host/approver-node-id.js";
 import { defaultRuntime, writeRuntimeJson } from "../../runtime.js";
 import { ExpectedCliError } from "../expected-cli-error.js";
 
@@ -17,7 +17,7 @@ export function formatApproverPairingUri(params: { nodeId: string; code: string 
 }
 
 async function requireNodeId(): Promise<string> {
-  const nodeId = (await loadNodeHostConfig())?.nodeId;
+  const nodeId = await loadApproverNodeId();
   return nodeId ?? fail("no node host identity found (run `openclaw node run` once first)");
 }
 

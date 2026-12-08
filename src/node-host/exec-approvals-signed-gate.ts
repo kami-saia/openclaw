@@ -4,7 +4,7 @@
  * this node, this exact request, and it has not been used before.
  */
 import type { NodeHostExecApprovalsMode } from "../config/zod-schema.node-host.js";
-import { loadNodeHostConfig } from "./config.js";
+import { loadApproverNodeId } from "./approver-node-id.js";
 import { parseExecApprovalSignature } from "./exec-approval-signature.js";
 import type { SignedApprovalVerification } from "./exec-approval-signature.js";
 import type { SystemRunParams } from "./invoke-types.js";
@@ -64,7 +64,7 @@ export async function applySignedExecApprovalGate(params: {
   if (!signature) {
     return { ok: false, message: "SYSTEM_RUN_DENIED: malformed approval signature" };
   }
-  const nodeId = params.nodeId ?? (await loadNodeHostConfig())?.nodeId;
+  const nodeId = params.nodeId ?? (await loadApproverNodeId());
   if (!nodeId) {
     return {
       ok: false,
