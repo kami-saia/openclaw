@@ -157,13 +157,18 @@ export async function requestExecApproval(
 export async function resolveExecApproval(
   params: ApprovalById & {
     decision?: "allow-once" | "allow-always" | "deny";
+    signature?: Record<string, unknown>;
     context: ApprovalContext;
   },
 ) {
   return callApproval(
     "exec.approval.resolve",
     params,
-    { id: params.id, decision: params.decision ?? "allow-once" },
+    {
+      id: params.id,
+      decision: params.decision ?? "allow-once",
+      ...(params.signature ? { signature: params.signature } : {}),
+    },
     params.context,
   );
 }

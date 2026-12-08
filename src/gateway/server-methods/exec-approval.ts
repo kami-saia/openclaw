@@ -36,6 +36,10 @@ import type { ExecApprovalManager } from "../exec-approval-manager.js";
 import { prepareExecApprovalParticipation } from "../exec-approval-participation.js";
 import { InvalidApprovalIdError } from "../exec-approval-registration.js";
 import {
+  checkApprovalSignatureRelay,
+  type ExecApprovalSignatureRelay,
+} from "../exec-approval-signature-relay.js";
+import {
   buildCronExecOperationBinding,
   parseCronExecOperationBinding,
 } from "../operator-approval-standing-grants.js";
@@ -531,6 +535,8 @@ export function createExecApprovalHandlers(
         return;
       }
       const { inputId, decision, reviewer } = resolveParams;
+      // Schema-validated above; params itself stays untyped.
+      const signature = params.signature as ExecApprovalSignatureRelay | undefined;
       // Grant terms freeze at resolve time. An explicit per-resolve override
       // (custom operator UIs) wins over the configured default; the manager
       // applies tools.exec.grantExpiryDays when this stays undefined.
@@ -572,6 +578,17 @@ export function createExecApprovalHandlers(
             }
             autoReviewResolution = true;
           }
+          const signatureRejection = signature
+            ? autoReviewResolution
+              ? "signature only accompanies an operator decision"
+              : checkApprovalSignatureRelay(signature, snapshot.id, decision)
+            : null;
+          if (signatureRejection) {
+            return {
+              message: signatureRejection,
+              details: { reason: "APPROVAL_SIGNATURE_MISMATCH" },
+            };
+          }
           const allowedDecisions = resolveExecApprovalRequestAllowedDecisions(snapshot.request);
           return allowedDecisions.includes(decision)
             ? null
@@ -595,6 +612,7 @@ export function createExecApprovalHandlers(
             guard,
             operatorReview,
             ...(grantExpiresAtMs !== undefined ? { grantExpiresAtMs } : {}),
+            ...(signature ? { signature } : {}),
           };
           return resolver
             ? (

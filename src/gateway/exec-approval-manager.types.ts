@@ -3,6 +3,7 @@ import type { ExecApprovalDecision, ExecApprovalRequestPayload } from "../infra/
 import type { GatewayScheduler } from "../infra/gateway-scheduler.js";
 import type { OpenClawStateDatabaseOptions } from "../state/openclaw-state-db.js";
 import type { AgentRuntimeDelegatedAuthority } from "./agent-runtime-identity-token.js";
+import type { ExecApprovalSignatureRelay } from "./exec-approval-signature-relay.js";
 import type {
   PlacementStandingGrantMintSpec,
   PlacementStandingGrantRuntime,
@@ -31,6 +32,8 @@ export type ExecApprovalResolveOptions = {
   grantExpiresAtMs?: number | null;
   assertCurrent?: () => void;
   guard?: OperatorApprovalStoreGuard;
+  /** Phone approver signature, held for the next system.run forward. */
+  signature?: ExecApprovalSignatureRelay;
 };
 
 // Node replay distinguishes a trusted auto-review verdict from an operator decision.

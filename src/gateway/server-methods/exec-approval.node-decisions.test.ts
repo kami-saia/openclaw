@@ -68,6 +68,7 @@ describe("exec.approval.request node allow-always", () => {
   it.for([
     ["gateway-managed node", [...OWNS_APPROVALS, "system.execApprovals.set"]],
     ["node without an approvals surface", ["system.run"]],
+    ["signed-mode node", [...OWNS_APPROVALS, "system.approvers.enroll"]],
     ["disconnected node", undefined],
   ] as const)("keeps allow-always for a %s", async ([, commands], testContext) => {
     const { allowed, resolveRespond } = await requestAndResolve(

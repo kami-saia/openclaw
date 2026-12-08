@@ -354,6 +354,16 @@ export const ExecApprovalRequestParamsSchema = closedObject({
   twoPhase: Type.Optional(Type.Boolean()),
 });
 
+/**
+ * Phone approver signature relayed verbatim to a signed-mode node, which
+ * verifies it; the Gateway only checks it names this approval and decision.
+ */
+export const ExecApprovalSignatureSchema = closedObject({
+  approverId: NonEmptyString,
+  payloadJSON: Type.String({ minLength: 1, maxLength: 65536 }),
+  signature: NonEmptyString,
+});
+
 /** Reviewer decision payload for one pending exec approval. */
 export const ExecApprovalResolveParamsSchema = closedObject({
   id: NonEmptyString,
@@ -364,6 +374,7 @@ export const ExecApprovalResolveParamsSchema = closedObject({
   // an unset config keeps the grant valid until revoked. Ignored for other
   // decisions and non-grant approvals.
   grantExpiresInDays: Type.Optional(Type.Integer({ minimum: 1, maximum: 3650 })),
+  signature: Type.Optional(ExecApprovalSignatureSchema),
 });
 
 /** Operator listing filter for standing grants; bounded for prompt-safe output. */

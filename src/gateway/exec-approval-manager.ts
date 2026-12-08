@@ -37,6 +37,10 @@ import {
   projectRepairedApprovalResolution,
 } from "./exec-approval-results.js";
 import {
+  ExecApprovalSignatureRelayStore,
+  type ExecApprovalSignatureRelay,
+} from "./exec-approval-signature-relay.js";
+import {
   consumeOperatorApprovalAllowOnce,
   forceDenyOperatorApproval,
   getOperatorApprovalDetailed,
@@ -65,6 +69,8 @@ export type {
 export class ExecApprovalManager<
   TPayload = ExecApprovalRequestPayload,
 > extends ExecApprovalExpiry<TPayload> {
+  private readonly signatures = new ExecApprovalSignatureRelayStore();
+
   constructor(protected readonly options: ExecApprovalManagerOptions<TPayload>) {
     super(options.scheduler);
   }
@@ -308,6 +314,10 @@ export class ExecApprovalManager<
         result.outcome === "expired" ||
         result.outcome === "already-resolved"
       ) {
+        // Stored before settling: the released waiter may forward system.run at once.
+        if (result.outcome === "resolved" && options.signature) {
+          this.signatures.put(recordId, options.signature);
+        }
         // A confirmed CAS supplies its source; observations retain any stricter
         // provenance from an earlier uncertain auto-review outcome.
         this.settleLocalFromStore(
@@ -667,6 +677,11 @@ export class ExecApprovalManager<
       record.resolvedAtMs === undefined &&
       record.expiresAtMs > Date.now()
     );
+  }
+
+  /** Consume-once phone signature for the operator decision on this approval. */
+  takeSignature(recordId: string): ExecApprovalSignatureRelay | null {
+    return this.signatures.take(recordId);
   }
 
   /** Projects an allowed decision only while its exact local binding is retained. */

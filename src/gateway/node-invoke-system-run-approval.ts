@@ -16,11 +16,13 @@ import {
 import { resolveSystemRunApprovalRuntimeContext } from "../infra/system-run-approval-context.js";
 import { resolveSystemRunCommandRequest } from "../infra/system-run-command.js";
 import type { ExecApprovalRecord } from "./exec-approval-manager.js";
+import type { ExecApprovalSignatureRelay } from "./exec-approval-signature-relay.js";
 
 type ApprovalLookup = {
   getSnapshot: (recordId: string) => Promise<ExecApprovalRecord | null>;
   consumeAllowOnce?: (recordId: string) => Promise<boolean>;
   consumeAskFallback?: (recordId: string) => boolean;
+  takeSignature?: (recordId: string) => ExecApprovalSignatureRelay | null;
   projectDecisionIfActive?: (
     recordId: string,
     decision: ExecApprovalDecision | null,
@@ -449,6 +451,11 @@ export async function sanitizeSystemRunParamsForForwarding(opts: {
     } else {
       next.approved = true;
       next.approvalDecision = approvalDecision;
+      // Only an operator decision carries a phone signature; the node verifies it.
+      const signature = manager.takeSignature?.(runId);
+      if (signature) {
+        next.approvalSignature = signature;
+      }
     }
     return {
       ok: true,
