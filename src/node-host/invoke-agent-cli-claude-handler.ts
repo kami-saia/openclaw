@@ -113,6 +113,7 @@ export async function handleClaudeCliNodeInvoke(params: {
     cfg: getNodeRuntimeConfig(),
     agentId: request.agentId,
     requireSocket: false,
+    signedMode: params.runtime.execApprovalsMode === "signed",
   });
   const approvalPlan = {
     ...preparedApproval.plan,

@@ -250,6 +250,7 @@ export async function invokeRegisteredNodeHostCommand(
   paramsJSON?: string | null,
   io?: OpenClawPluginNodeHostCommandIo,
   context?: OpenClawPluginNodeHostCommandContext,
+  options: { signedExecApprovals?: boolean } = {},
 ): Promise<string | null> {
   const registry = resolveNodeHostPluginRegistry();
   const match = (registry?.nodeHostCommands ?? []).find(
@@ -293,6 +294,13 @@ export async function invokeRegisteredNodeHostCommand(
             prepareExecAuthorization: (source: "human-approved" | "session-full") => {
               // Local policy stays on the executor; Gateway approval never overrides a local deny.
               assertActive();
+              if (options.signedExecApprovals) {
+                // Plugin launches carry no signed approval binding, so a Gateway-claimed
+                // approval or session-full grant cannot stand in for the approver's signature.
+                throw new Error(
+                  "SYSTEM_RUN_DENIED: signed exec approvals mode refuses plugin exec launches",
+                );
+              }
               const agentId = parseAgentSessionKey(context.sessionKey)?.agentId;
               const resolvePolicy = () =>
                 resolveNodeExecConfigPolicy({ cfg: getRuntimeConfig(), agentId });

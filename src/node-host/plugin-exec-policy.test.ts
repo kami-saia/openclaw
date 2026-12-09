@@ -34,6 +34,7 @@ async function checkLaunch(
     allowed?: boolean;
     rejection?: string;
     observe?: () => () => void;
+    signedExecApprovals?: boolean;
   } = {},
 ) {
   const spawn = vi.fn();
@@ -62,11 +63,17 @@ async function checkLaunch(
     },
   });
   setActivePluginRegistry(registry);
-  const result = invokeRegisteredNodeHostCommand("fixture.exec", "{}", undefined, {
-    sendNodeEvent: async () => undefined,
-    sessionKey: "agent:main:session",
-    signal: controller.signal,
-  });
+  const result = invokeRegisteredNodeHostCommand(
+    "fixture.exec",
+    "{}",
+    undefined,
+    {
+      sendNodeEvent: async () => undefined,
+      sessionKey: "agent:main:session",
+      signal: controller.signal,
+    },
+    { signedExecApprovals: options.signedExecApprovals },
+  );
   if (options.allowed) {
     await expect(result).resolves.toBe("{}");
   } else {
@@ -125,6 +132,17 @@ it.each([
     }
   }
 });
+
+it.each(["session-full", "human-approved"] as const)(
+  "refuses %s plugin launches on signed nodes even under full/off",
+  async (source) => {
+    setPolicy("approvals", "full", "off");
+    await checkLaunch(source, {
+      signedExecApprovals: true,
+      rejection: "signed exec approvals mode refuses plugin exec launches",
+    });
+  },
+);
 
 it.each(["cancel", "plugin-replaced"] as const)(
   "refuses %s during awaited setup",

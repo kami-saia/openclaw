@@ -532,6 +532,7 @@ export async function handleInvoke(
     }
     try {
       const { pluginCommandIo: io, pluginCommandContext: context } = runtime;
+      const pluginOptions = { signedExecApprovals: runtime.execApprovalsMode === "signed" };
       const pluginResult = await withNodeHostPluginInvocation(
         { context, sessionKey: frame.sessionKey, signal: runtime.signal },
         async (invokeContext) =>
@@ -540,9 +541,9 @@ export async function handleInvoke(
                 paramsJSON: frame.paramsJSON,
                 computer: runtime.workerComputer!,
                 invoke: (innerCommand, paramsJSON) =>
-                  invokePlugin(innerCommand, paramsJSON, undefined, invokeContext),
+                  invokePlugin(innerCommand, paramsJSON, undefined, invokeContext, pluginOptions),
               })
-            : await invokePlugin(command, frame.paramsJSON, io, invokeContext),
+            : await invokePlugin(command, frame.paramsJSON, io, invokeContext, pluginOptions),
       );
       if (pluginResult !== null) {
         await runtime.flushPluginCommandIo?.();
@@ -575,6 +576,7 @@ export async function handleInvoke(
           cfg: getRuntimeConfig(),
           agentId: normalizeOptionalString(params.agentId),
           requireSocket: preferMacAppExecHost,
+          signedMode: runtime.execApprovalsMode === "signed",
         });
         // Omitted caller policy retains the approval-preparation contract. A caller can
         // narrow local policy, but cannot turn a restrictive node into an ordinary launch.

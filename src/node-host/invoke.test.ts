@@ -452,6 +452,37 @@ describe("node host invoke", () => {
     });
   });
 
+  it("floors a full/off policy at allowlist/on-miss on signed nodes", async () => {
+    const invokeSigned = async (command: string, params: unknown) => {
+      const request = vi.fn<GatewayClient["request"]>().mockResolvedValue(null);
+      await handleInvoke(
+        { id: command, nodeId: "node-1", command, paramsJSON: JSON.stringify(params) },
+        { request } as unknown as GatewayClient,
+        { current: async () => [] },
+        undefined,
+        { execApprovalsMode: "signed" },
+      );
+      const resultCall = request.mock.calls.find(([method]) => method === "node.invoke.result");
+      return (resultCall?.[1] ?? {}) as InvokeResult;
+    };
+    const prepared = await invokeSigned("system.run.prepare", {
+      command: ["echo", "ok"],
+      rawCommand: "echo ok",
+    });
+    expect(prepared.ok).toBe(true);
+    const payload = JSON.parse(prepared.payloadJSON ?? "{}") as {
+      execPolicy?: { security?: string; ask?: string };
+    };
+    expect(payload.execPolicy).toEqual({ security: "allowlist", ask: "on-miss" });
+
+    // Without a phone signature the same command must not run on a signed node.
+    const run = await invokeSigned("system.run", { command: ["echo", "ok"] });
+    expect(run).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("approval required") },
+    });
+  });
+
   it("rejects an exec approvals update with a stale base hash", async () => {
     execApprovalsStoreMock.hasReadResult = true;
     execApprovalsStoreMock.readResult = createExecApprovalsSnapshot();
