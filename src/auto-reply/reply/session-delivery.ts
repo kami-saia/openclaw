@@ -75,7 +75,7 @@ function isDirectSessionKey(sessionKey?: string): boolean {
   );
 }
 
-export function isExternalRoutingChannel(channel?: string): channel is string {
+function isExternalRoutingChannel(channel?: string): channel is string {
   return Boolean(
     channel && channel !== INTERNAL_MESSAGE_CHANNEL && isDeliverableMessageChannel(channel),
   );

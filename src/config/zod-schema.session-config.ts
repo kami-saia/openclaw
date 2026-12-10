@@ -7,12 +7,7 @@ import { createAllowDenyChannelRulesSchema } from "./zod-schema.allowdeny.js";
 import { ChannelThreadBindingsSchema } from "./zod-schema.channel-messaging-common.js";
 
 const SessionResetConfigSchema = z.strictObject({
-  // FORK: keep "never" alongside upstream's "none" - live configs persist "never"
-  // (~/.openclaw/openclaw.json session.reset.mode). Normalized to "none" in
-  // sessions/reset-policy.ts; this union only keeps the strict parse from rejecting it.
-  mode: z
-    .union([z.literal("none"), z.literal("daily"), z.literal("idle"), z.literal("never")])
-    .optional(),
+  mode: z.union([z.literal("none"), z.literal("daily"), z.literal("idle")]).optional(),
   atHour: z.number().int().min(0).max(23).optional(),
   idleMinutes: z.number().int().positive().optional(),
 });

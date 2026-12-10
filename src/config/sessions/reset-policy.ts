@@ -3,12 +3,10 @@ import {
   asFiniteNumber,
   asFiniteNumberInRange,
 } from "@openclaw/normalization-core/number-coercion";
-import type { SessionConfig, SessionResetConfig, SessionResetMode } from "../types.base.js";
+import type { SessionConfig, SessionResetConfig } from "../types.base.js";
 
-// FORK: "never" is our alias for upstream's disabled "none" mode (live configs persist it).
-// The union itself lives in ../types.base.ts so config and policy agree on one source of truth.
-export type { SessionResetMode };
-type SessionStaleReason = Exclude<SessionResetMode, "none" | "never">;
+export type SessionResetMode = "none" | "daily" | "idle";
+type SessionStaleReason = Exclude<SessionResetMode, "none">;
 export type SessionResetType = "direct" | "group" | "thread";
 
 export type SessionResetPolicy = {
@@ -25,18 +23,9 @@ export type SessionFreshness = {
   staleReason?: SessionStaleReason;
 };
 
-// FORK: upstream's default is now "none" = no automatic reset, which is exactly what our
-// "never" meant, so the fork divergence is retired. "never" survives ONLY as a config-compat
-// alias (live configs persist `session.reset.mode: "never"`) and is normalized to "none" at
-// resolve time. Do not reintroduce a "never" default.
 const DEFAULT_RESET_MODE: SessionResetMode = "none";
-export const DEFAULT_RESET_AT_HOUR = 4;
+const DEFAULT_RESET_AT_HOUR = 4;
 const DEFAULT_IDLE_MINUTES = 0;
-
-/** Normalizes the legacy fork alias "never" onto upstream's disabled mode. */
-function normalizeResetMode(mode: SessionResetMode | undefined): SessionResetMode | undefined {
-  return mode === "never" ? "none" : mode;
-}
 
 /** Returns the most recent daily reset boundary for the supplied wall-clock time. */
 function resolveDailyResetAtMs(now: number, atHour: number): number {
@@ -57,14 +46,12 @@ export function resolveSessionResetPolicy(params: {
   const baseReset = params.resetOverride ?? sessionCfg?.reset;
   const typeReset = params.resetOverride ? undefined : sessionCfg?.resetByType?.[params.resetType];
   const configured = Boolean(baseReset || typeReset);
-  const baseMode = normalizeResetMode(baseReset?.mode);
-  const typeMode = normalizeResetMode(typeReset?.mode);
-  const inheritedTypeMode = typeReset && baseMode !== "none" ? baseMode : undefined;
+  const inheritedTypeMode = typeReset && baseReset?.mode !== "none" ? baseReset?.mode : undefined;
   const mode =
-    typeMode ??
+    typeReset?.mode ??
     inheritedTypeMode ??
     (typeReset ? "daily" : undefined) ??
-    baseMode ??
+    baseReset?.mode ??
     (baseReset ? "daily" : DEFAULT_RESET_MODE);
   const atHour = normalizeResetAtHour(
     typeReset?.atHour ?? baseReset?.atHour ?? DEFAULT_RESET_AT_HOUR,
