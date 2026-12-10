@@ -213,9 +213,10 @@ OpenClaw exposes three goal tools to agent harnesses:
 | ------------- | ------------------------------------------------------------------------------------------------------------ |
 | `get_goal`    | Read the current session goal: status, objective, token usage, and token budget.                             |
 | `create_goal` | Create a goal only when explicitly requested. Replaces a completed goal; fails if an unfinished goal exists. |
-| `update_goal` | Mark the goal `complete` or `blocked`.                                                                       |
+| `update_goal` | Mark the goal `complete` or `blocked`, or (FORK) resume its own `paused`/`blocked` goal with `active`.       |
 
-The model cannot pause, resume, clear, or replace an unfinished goal. Those stay
+The model cannot pause, clear, or replace an unfinished goal, and (FORK) resumes
+only its own paused or blocked goal. Those stay
 operator/session controls through `/goal` and reset commands, so the agent
 cannot quietly move an unfinished target. An explicitly requested `create_goal`
 can replace a completed goal; it must not be used to invent more work after
