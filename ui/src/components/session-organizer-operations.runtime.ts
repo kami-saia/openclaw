@@ -431,7 +431,10 @@ export async function createSessionGroup(
       return patchSession(
         deps,
         session,
-        { category: name, ...(needsGroupPromotion(session) ? { createdIndependently: true as const } : {}) },
+        {
+          category: name,
+          ...(needsGroupPromotion(session) ? { createdIndependently: true as const } : {}),
+        },
         scope,
         { onConfirmed: () => deps.pruneSidebarSessionEntry(session.key) },
       );

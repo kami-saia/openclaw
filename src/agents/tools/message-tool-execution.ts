@@ -74,8 +74,8 @@ import {
   shouldRevalidateCompletedMessageAction,
 } from "./message-tool-scheduled-execution.js";
 import { MessageToolSchema } from "./message-tool-schema.js";
-import { resolveMessageToolSourceMirrorContext } from "./message-tool-source-mirror-context.js";
 import { resolveExecutingMessageSendFinal } from "./message-tool-send-final.js";
+import { resolveMessageToolSourceMirrorContext } from "./message-tool-source-mirror-context.js";
 import {
   enforceSourceReplyOnlyMessageAction,
   enforceSourceReplyOnlyTextDirectives,

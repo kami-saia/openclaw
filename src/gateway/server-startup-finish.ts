@@ -31,8 +31,8 @@ import { activateGatewayAgentDatabaseStartup } from "./server-agent-database-sta
 import type { GatewayKernelRuntime } from "./server-kernel-request-runtime.js";
 import { clearGatewayMaintenanceHandles } from "./server-maintenance-lifecycle.js";
 import { refreshConnectedNodeSurfaceCaches } from "./server-methods/nodes.read.js";
-import { reconcileRemoteAccessServices } from "./server-remote-access-reconcile.js";
 import { broadcastPortalChange } from "./server-methods/portals.session.js";
+import { reconcileRemoteAccessServices } from "./server-remote-access-reconcile.js";
 import { assertGatewayRuntimeSecurityConfig } from "./server-runtime-config.js";
 import { logGatewayReady } from "./server-startup-readiness.js";
 import { startGatewayTlsRenewal } from "./server-tls-renewal.js";

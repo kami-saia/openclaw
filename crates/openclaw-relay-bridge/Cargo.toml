@@ -15,7 +15,15 @@ license = "MIT"
 # Same iroh as the iroh-relay and the gateway's tunnel child: the wire must match exactly.
 iroh = "=1.4.1"
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "signal"] }
+tokio = { version = "1", features = [
+  "rt-multi-thread",
+  "macros",
+  "net",
+  "io-util",
+  "time",
+  "sync",
+  "signal",
+] }
 toml = "1"
 
 [lints.clippy]

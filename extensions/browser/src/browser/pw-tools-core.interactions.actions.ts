@@ -4,7 +4,6 @@ import type { Locator, Page } from "playwright-core";
 import { resolveActInteractionTimeoutMs } from "./act-policy.js";
 import type { BrowserFormField } from "./client-actions.types.js";
 import { normalizeBrowserEvaluateFunctionSource } from "./evaluate-source.js";
-import { evaluateBrowserFunction } from "./page-function-runtime.js";
 import {
   type CursorPoint,
   humanClickSettleMs,
@@ -15,6 +14,7 @@ import {
   isHumanInputPacingEnabled,
   typeWithHumanPacing,
 } from "./human-pacing.js";
+import { evaluateBrowserFunction } from "./page-function-runtime.js";
 import {
   ensurePageState,
   forceDisconnectPlaywrightForTarget,

@@ -83,7 +83,11 @@ export function resolveRuntimeWorkerArgv(url: URL, execPath = process.execPath):
 export function resolveRuntimeChildArgv(url: URL, execPath = process.execPath): string[] {
   const entry = fileURLToPath(url);
   return runtimeNeedsTypeScriptLoader(entry, execPath)
-    ? ["--import", resolveRuntimeWorkerUrl(runtimeProcessEntrypoints.workerThreadLoader).href, entry]
+    ? [
+        "--import",
+        resolveRuntimeWorkerUrl(runtimeProcessEntrypoints.workerThreadLoader).href,
+        entry,
+      ]
     : [...resolveRuntimeArgs(execPath), entry];
 }
 

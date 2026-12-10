@@ -409,7 +409,9 @@ it("reuses unchanged off-page pin trees but refreshes their descendants when the
   owner.shouldPublishSessionData();
   const next = read();
   expect(
-    project.mock.calls.filter(([row]) => row.createdIndependently && roots.some((r) => r.key === row.key)),
+    project.mock.calls.filter(
+      ([row]) => row.createdIndependently && roots.some((r) => r.key === row.key),
+    ),
   ).toHaveLength(0);
   for (const root of roots) {
     expect(next.get(root.key)).toBe(warm.get(root.key));

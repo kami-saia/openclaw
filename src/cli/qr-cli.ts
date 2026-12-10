@@ -298,7 +298,8 @@ async function issueQrSetupLocally(
       const { readActiveGatewayLockPort } = await import("../infra/gateway-lock.js");
       const port = await readActiveGatewayLockPort({ requireInspection: true });
       if (port !== undefined) {
-        const { createConfiguredGatewayLocalProbe } = await import("../gateway/local-http-probe.js");
+        const { createConfiguredGatewayLocalProbe } =
+          await import("../gateway/local-http-probe.js");
         const target =
           port === resolveGatewayPort(cfg)
             ? await createConfiguredGatewayLocalProbe(cfg).resolveWebSocketTarget(port)

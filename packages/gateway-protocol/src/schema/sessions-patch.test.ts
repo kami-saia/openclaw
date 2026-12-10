@@ -7,9 +7,12 @@ describe("session patch schema", () => {
     expect(validateSessionsPatchParams({ key, createdIndependently: true })).toBe(true);
     expect(validateSessionsPatchParams({ key, createdIndependently: false })).toBe(false);
     expect(validateSessionsPatchParams({ key, createdIndependently: null })).toBe(false);
-    expect(validateSessionsPatchManyParams({
-      targets: [{ key }], patch: { createdIndependently: true },
-    })).toBe(true);
+    expect(
+      validateSessionsPatchManyParams({
+        targets: [{ key }],
+        patch: { createdIndependently: true },
+      }),
+    ).toBe(true);
   });
   it("rejects the cron-only scheduled memory parent receipt", () => {
     const scheduledMemoryParent = {
