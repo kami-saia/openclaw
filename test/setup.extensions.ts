@@ -8,7 +8,7 @@ if (codexAppServerTestPattern.test(expect.getState().testPath?.replaceAll("\\", 
   await import("../src/test-utils/prepare-compiled-subprocesses.js");
 }
 
-const testEnv = installSharedTestSetup({ loadProfileEnv: false });
+const testEnv = await installSharedTestSetup({ loadProfileEnv: false });
 // FORK: browser human input pacing is on in production; keep upstream's guard
 // tests pinned to upstream's machine-speed call sequence.
 process.env.OPENCLAW_BROWSER_HUMAN_INPUT ??= "off";

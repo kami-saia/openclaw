@@ -1,15 +1,24 @@
+import os from "node:os";
 import type { Command } from "commander";
-import type { DevicePairSetupCodeResult } from "../../packages/gateway-protocol/src/index.js";
+import { requireTlsFingerprint } from "../../packages/gateway-client/src/client-address-utils.js";
+import type { DevicePairSetupCodeResult } from "../../packages/gateway-protocol/src/schema/devices.js";
 import { theme } from "../../packages/terminal-core/src/theme.js";
 import { captureRuntimeConfigAsyncReader } from "../config/config.js";
+import { resolveGatewayPort } from "../config/paths.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { hasConfiguredSecretInput } from "../config/types.secrets.js";
+import { resolveGatewayCredentialsWithSecretInputs } from "../gateway/credentials-secret-inputs.js";
 import { trimToUndefined } from "../gateway/credentials.js";
 import { ADMIN_SCOPE } from "../gateway/method-scopes.js";
 import { resolveCanonicalRequiredConfiguredSecretRefInputString } from "../gateway/resolve-configured-secret-input-string.js";
 import { inspectGatewayTlsCertificate } from "../infra/tls/gateway.js";
 import { renderQrTerminal } from "../media/qr-terminal.ts";
-import { resolvePairingSetupFromConfig, encodePairingSetupCode } from "../pairing/setup-code.js";
+import {
+  decodePairingSetupCode,
+  resolvePairingGatewayUrl,
+  resolvePairingSetupFromConfig,
+  encodePairingSetupCode,
+} from "../pairing/setup-code.js";
 import { runCommandWithTimeout } from "../process/exec.js";
 import { defaultRuntime } from "../runtime.js";
 import {
@@ -138,6 +147,61 @@ async function issueQrSetupViaGateway(
   };
 }
 
+async function resolveRemoteQrSetup(
+  cfg: OpenClawConfig,
+  publicUrl: string | undefined,
+  opts: QrCliOptions,
+): Promise<QrSetupOutput> {
+  const { url, error } = await resolvePairingGatewayUrl(cfg, {
+    env: process.env,
+    preferRemoteUrl: true,
+    networkInterfaces: os.networkInterfaces,
+  });
+  if (!url) {
+    throwExpectedCliError(error ?? "Gateway URL unavailable.");
+  }
+  const remotePin = cfg.gateway?.remote?.tlsFingerprint;
+  const tlsFingerprint = remotePin === undefined ? undefined : requireTlsFingerprint(remotePin);
+  const { callGateway } = await import("../gateway/call.js");
+  const auth = await resolveGatewayCredentialsWithSecretInputs({
+    config: cfg,
+    explicitAuth: { token: opts.token, password: opts.password },
+    modeOverride: "remote",
+    remoteTokenFallback: "remote-only",
+    remotePasswordFallback: "remote-only",
+  });
+  const bootstrapProfile = opts.voiceNode ? "voice-node" : opts.limited ? "limited" : undefined;
+  const result = await callGateway<DevicePairSetupCodeResult>({
+    method: "device.pair.setupCode",
+    config: { ...cfg, gateway: { ...cfg.gateway, mode: "remote" } },
+    ignoreEnvUrlOverride: true,
+    skipImplicitAuth: true,
+    token: auth.token,
+    password: auth.token ? undefined : auth.password,
+    clientName: "cli",
+    mode: "cli",
+    scopes: [ADMIN_SCOPE],
+    params: {
+      publicUrl: publicUrl ?? url,
+      includeQr: false,
+      bootstrapProfile,
+    },
+  });
+  const payload = decodePairingSetupCode(result.setupCode);
+  if (!publicUrl && url.startsWith("wss://") && tlsFingerprint) {
+    payload.tlsFingerprint = tlsFingerprint;
+  }
+  return {
+    setupCode: encodePairingSetupCode(payload),
+    gatewayUrl: payload.url,
+    ...(payload.urls ? { gatewayUrls: payload.urls } : {}),
+    auth: result.auth,
+    urlSource: publicUrl ? result.urlSource : "gateway.remote.url",
+    access: result.access ?? (bootstrapProfile ? "limited" : "full"),
+    accessDowngraded: result.accessDowngraded === true,
+  };
+}
+
 /** Offline path: the implicit local Gateway is not running, so this process may own the store. */
 async function issueQrSetupLocally(
   loadedRaw: OpenClawConfig,
@@ -168,6 +232,14 @@ async function issueQrSetupLocally(
       },
     },
   };
+  const explicitUrl = trimToUndefined(opts.url) ?? trimToUndefined(opts.publicUrl);
+  if (!wantsRemote && !explicitUrl) {
+    const { readActiveGatewayLockPort } = await import("../infra/gateway-lock.js");
+    const listenerPort = await readActiveGatewayLockPort();
+    if (listenerPort !== undefined) {
+      cfg.gateway.port = listenerPort;
+    }
+  }
   const toStderr = opts.json === true || opts.setupCodeOnly === true;
   for (const entry of remoteDiagnostics) {
     const message = theme.warn(`[secrets] ${entry}`);
@@ -181,7 +253,8 @@ async function issueQrSetupLocally(
   const authToken =
     token || (wantsRemote && !password ? trimToUndefined(cfg.gateway.remote?.token) : "");
   const authPassword =
-    password || (wantsRemote && !token ? trimToUndefined(cfg.gateway.remote?.password) : "");
+    password ||
+    (wantsRemote && !authToken ? trimToUndefined(cfg.gateway.remote?.password) : undefined);
   if (authToken) {
     cfg.gateway.auth.mode = "token";
     cfg.gateway.auth.token = authToken;
@@ -202,13 +275,13 @@ async function issueQrSetupLocally(
       env: process.env,
       value: cfg.gateway.auth.password,
       path: "gateway.auth.password",
+      unresolvedReasonStyle: "detailed",
     });
     if (resolvedPassword) {
       cfg.gateway.auth.password = resolvedPassword;
     }
   }
 
-  const explicitUrl = trimToUndefined(opts.url) ?? trimToUndefined(opts.publicUrl);
   const resolved = await resolvePairingSetupFromConfig(cfg, {
     publicUrl: explicitUrl,
     preferRemoteUrl: wantsRemote,
@@ -222,6 +295,21 @@ async function issueQrSetupLocally(
         timeoutMs: runOpts.timeoutMs,
       }),
     loadLocalTlsFingerprint: async () => {
+      const { readActiveGatewayLockPort } = await import("../infra/gateway-lock.js");
+      const port = await readActiveGatewayLockPort({ requireInspection: true });
+      if (port !== undefined) {
+        const { createConfiguredGatewayLocalProbe } = await import("../gateway/local-http-probe.js");
+        const target =
+          port === resolveGatewayPort(cfg)
+            ? await createConfiguredGatewayLocalProbe(cfg).resolveWebSocketTarget(port)
+            : null;
+        if (!target?.tlsFingerprint) {
+          throwExpectedCliError(
+            "The Gateway's certificate couldn't be verified, so restart the Gateway or create the pairing code in a Control UI that's already connected.",
+          );
+        }
+        return target.tlsFingerprint;
+      }
       const certificate = await inspectGatewayTlsCertificate(cfg.gateway?.tls);
       return certificate.ok ? certificate.value.fingerprintSha256 : undefined;
     },
@@ -262,7 +350,7 @@ async function printQrSetup(issued: QrSetupOutput, opts: QrCliOptions): Promise<
     if (issued.accessDowngraded) {
       defaultRuntime.error(theme.warn(LIMITED_TRANSPORT_WARNING));
     }
-    defaultRuntime.log(setupCode);
+    defaultRuntime.writeStdout(setupCode);
     return;
   }
 
@@ -291,7 +379,7 @@ async function printQrSetup(issued: QrSetupOutput, opts: QrCliOptions): Promise<
     `  ${theme.command(formatCliCommand("openclaw devices approve <requestId>"))}`,
   );
 
-  defaultRuntime.log(lines.join("\n"));
+  defaultRuntime.writeStdout(lines.join("\n"));
 }
 
 export function registerQrCli(program: Command) {
@@ -329,12 +417,16 @@ export function registerQrCli(program: Command) {
         }
 
         const loadedRaw = await captureRuntimeConfigAsyncReader()();
-        if (opts.remote === true && !opts.url && !opts.publicUrl) {
+        const wantsRemote = opts.remote === true;
+        const explicitUrl = trimToUndefined(opts.url) ?? trimToUndefined(opts.publicUrl);
+        // A remote target issues its own code: the local Gateway's token is not redeemable there.
+        if (wantsRemote && trimToUndefined(loadedRaw.gateway?.remote?.url)) {
+          return printQrSetup(await resolveRemoteQrSetup(loadedRaw, explicitUrl, opts), opts);
+        }
+        if (wantsRemote && !opts.url && !opts.publicUrl) {
           const tailscaleMode = loadedRaw.gateway?.tailscale?.mode ?? "off";
-          const remoteUrl = loadedRaw.gateway?.remote?.url;
-          const hasRemoteUrl = Boolean(trimToUndefined(remoteUrl));
           const hasTailscaleServe = tailscaleMode === "serve" || tailscaleMode === "funnel";
-          if (!hasRemoteUrl && !hasTailscaleServe) {
+          if (!hasTailscaleServe) {
             throwExpectedCliError(
               "qr --remote requires gateway.remote.url (or gateway.tailscale.mode=serve/funnel).",
             );

@@ -17,10 +17,6 @@ import { AsyncWorkScope, captureAsyncWorkTracker } from "../../shared/async-work
 import type { SkillSnapshot } from "../../skills/types.js";
 import { createPreparedEmbeddedAgentSettingsManager } from "../agent-project-settings.js";
 import { OPENCLAW_AGENT_RUNTIME_ID, normalizeOptionalAgentRuntimeId } from "../agent-runtime-id.js";
-import {
-  applyAgentAutoCompactionGuard,
-  resolveEffectiveCompactionMode,
-} from "../agent-settings.js";
 import { resolveCliBackendConfig } from "../cli-backends.js";
 import { clearCliSessionInStore } from "../cli-session-store.js";
 import { exceedsContextWindow } from "../context-pressure.js";
@@ -167,11 +163,6 @@ export async function runCliTurnCompactionLifecycle(
   if (!storePath || !contextTokenBudget) {
     return input.sessionEntry;
   }
-  // FORK(4d3d3c3aeb6): agent-owned compaction must not be preempted by the CLI lifecycle.
-  // The agent receives a context-pressure event and calls the compact tool itself.
-  if (resolveEffectiveCompactionMode(input.cfg) === "agent") {
-    return input.sessionEntry;
-  }
 
   return await runWithAsyncWorkResources(async (onAcquired) => {
     const sourceAuthority = host.sourceAuthority;
@@ -313,11 +304,6 @@ export async function runCliTurnCompactionLifecycle(
           initialize: ensureContextEnginesInitialized,
         });
         resolvedContextEngine = contextEngine;
-        applyAgentAutoCompactionGuard({
-          settingsManager,
-          contextEngineInfo: contextEngine.info,
-          compactionMode: resolveEffectiveCompactionMode(params.cfg),
-        });
         if (nativeSessionEntry) {
           const nativeEntry = nativeSessionEntry;
           const tokenBudget = contextTokenBudget;

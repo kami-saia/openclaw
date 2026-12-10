@@ -25,7 +25,6 @@
     "cron": {"icon":"automations","title":"Cron","actions":{"status":{"label":"status"},"list":{"label":"list"},"add":{"label":"add","detailKeys":["job.name","job.id","job.schedule","job.cron"]},"update":{"label":"update","detailKeys":["id"]},"remove":{"label":"remove","detailKeys":["id"]},"run":{"label":"run","detailKeys":["id"]},"runs":{"label":"runs","detailKeys":["id"]},"wake":{"label":"wake","detailKeys":["text","mode"]}}},
     "automations": {"icon":"automations","title":"Automations"},
     "get_goal": {"icon":"target","title":"Get Goal","detailKeys":[]},
-    "compact": {"icon":"archive","title":"Compact","detailKeys":["keepRecent"]},
     "create_goal": {"icon":"target","title":"Create Goal","detailKeys":["objective","token_budget"]},
     "update_goal": {"icon":"target","title":"Update Goal","detailKeys":["status"]},
     "progress_card": {"icon":"listChecks","title":"Progress Card"},

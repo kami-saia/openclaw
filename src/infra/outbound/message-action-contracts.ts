@@ -98,7 +98,11 @@ export type MessageActionInput = Pick<
   workspaceMediaAccess?: OutboundMediaAccess;
   gateway?: MessageActionGateway;
   sessionKey?: string;
-  /** @internal Durable session key for source-reply transcript mirrors. */
+  /**
+   * @internal Session the producing run writes to. runMessageAction settles it (falling back to
+   * `sessionKey`) before any reader runs, so identity readers (producer, transcript, route) read
+   * this field and policy readers (media, sandbox, authorization) read `sessionKey`.
+   */
   sourceReplySessionKey?: string;
   /**
    * @internal The session's own route for transcript mirroring when the turn has no channel

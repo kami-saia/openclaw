@@ -893,5 +893,3 @@ export class WorkboardCoreStore extends WorkboardBoardStore {
     return await this.updateCard(card, { status: target });
   }
 }
-
-/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

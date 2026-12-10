@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expectDefined } from "@openclaw/normalization-core/expect";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   awaitGateBeforeSettlement,
   createDeferred,
@@ -18,10 +18,7 @@ import {
   withGatewayToolCallerIdentity,
 } from "../agents/tools/gateway-caller-context.js";
 import * as followupCustody from "../agents/tools/sessions-send-followup-custody.js";
-import {
-  createSessionsSendTool,
-  forkFireAndForgetTesting,
-} from "../agents/tools/sessions-send-tool.js";
+import { createSessionsSendTool } from "../agents/tools/sessions-send-tool.js";
 import { setRuntimeConfigSnapshot } from "../config/runtime-snapshot.js";
 import * as sessionAccessor from "../config/sessions/session-accessor.js";
 import * as pendingInputs from "../config/sessions/session-accessor.pending-inputs.js";
@@ -50,9 +47,6 @@ import { withPreparedSessionResolve } from "./sessions-resolve.js";
 import { agentCommandMock, prepareGatewayReplyRuntimeForTest } from "./test-helpers.js";
 
 describe("spawn input ownership transfer", () => {
-  // FORK(fire-and-forget): these tests assert upstream's announce-back contract.
-  beforeEach(() => forkFireAndForgetTesting.setForTest(false));
-  afterEach(() => forkFireAndForgetTesting.reset());
   const getContext = installAuthorityProofGateway();
   const prepareAdmission = (
     cfg: OpenClawConfig,
@@ -162,14 +156,9 @@ describe("spawn input ownership transfer", () => {
     await runIndependentCreationInputCase(getContext(), boundary, signal);
   });
 
-  it.for([
-    { kind: "native", boundary: "dispatch" },
-    { kind: "peer", boundary: "dispatch" },
-    { kind: "native", boundary: "completion" },
-    { kind: "peer", boundary: "completion" },
-  ] as const)(
-    "delivers a $kind reply after the requester ends before child $boundary",
-    async ({ kind, boundary }, { signal }) => {
+  it.for(["dispatch", "completion"] as const)(
+    "delivers a native child reply after the requester ends before child %s",
+    async (boundary, { signal }) => {
       await prepareGatewayReplyRuntimeForTest();
       const context = getContext();
       const cfg = context.getRuntimeConfig();
@@ -186,9 +175,7 @@ describe("spawn input ownership transfer", () => {
           {
             sessionId: sessionKey,
             updatedAt: 1,
-            ...(kind === "native" && sessionKey === childKey
-              ? { spawnedBy: parentKey, spawnDepth: 1 }
-              : {}),
+            ...(sessionKey === childKey ? { spawnedBy: parentKey, spawnDepth: 1 } : {}),
           },
         );
       }
@@ -410,11 +397,10 @@ describe("spawn input ownership transfer", () => {
             idempotencyKey: runId,
           },
           [
-            "denied-watched-followup",
+            "denied-followup",
             {
               sessionKey: childKey,
               mode: "followup",
-              watch: true,
               timeoutSeconds: 0,
               message: "This child input must never be admitted",
             },

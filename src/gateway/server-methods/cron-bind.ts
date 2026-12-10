@@ -91,8 +91,7 @@ async function resolveBindTarget(
     }
     target = { parentSessionKey: callerScope.sessionKey, adoptFrom };
   }
-  // The caller scope matches on the stamped owner; occurrences run as the job's effective
-  // agent and look the parent up in that agent's sessions, so both must be this agent.
+  // Binding creates a new parent link; matching the original owner alone is not enough.
   if (tryResolveCronJobEffectiveAgentId(job, defaultAgentId) !== callerScope.agentId) {
     return { refusal: BIND_OTHER_AGENT };
   }
@@ -154,7 +153,6 @@ export const cronBindHandler: GatewayRequestHandler = defineValidatedGatewayHand
         callerScope,
         { client, context, signal, hasCurrentClientAuthority },
         cfg,
-        true,
       );
     } catch (err) {
       respondInvalidCronParams(respond, "cron.bind", formatErrorMessage(err));

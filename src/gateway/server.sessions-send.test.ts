@@ -6,7 +6,6 @@ import { expectDefined } from "@openclaw/normalization-core/expect";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, type Mock } from "vitest";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
 import { prepareAgentRunTerminalReply } from "../agents/agent-run-terminal-reply.js";
-import { forkFireAndForgetTesting } from "../agents/tools/sessions-send-tool.js";
 import type { AgentCommandGatewayIngressOpts } from "../agents/command/types.js";
 import {
   loadSessionEntry,
@@ -199,14 +198,6 @@ beforeAll(async () => {
   await import("./server-methods/sessions-create.js");
 });
 
-// FORK(fire-and-forget): this suite covers upstream's inline-reply contract.
-beforeAll(() => {
-  forkFireAndForgetTesting.setForTest(false);
-});
-afterAll(() => {
-  forkFireAndForgetTesting.reset();
-});
-
 beforeEach(async () => {
   testState.gatewayAuth = { mode: "token", token: gatewayToken };
   process.env.OPENCLAW_GATEWAY_PORT = String(gatewayPort);
@@ -395,4 +386,34 @@ it.each<[string, OpenClawConfig["tools"], string[] | undefined, string | undefin
     expect(stored?.sessionId).toBe(orionCall?.sessionId);
   },
   SESSION_SEND_E2E_TIMEOUT_MS,
+);
+
+it(
+  "does not copy a peer's final reply back into the sender",
+  { timeout: SESSION_SEND_E2E_TIMEOUT_MS },
+  async () => {
+    const target = "agent:main:dashboard:peer-target";
+    await writeConfig(allSessions);
+    await writeSessionStore({
+      entries: {
+        main: { sessionId: "peer-sender", updatedAt: Date.now() },
+        [target]: { sessionId: "peer-target", updatedAt: Date.now() },
+      },
+    });
+    await prepareGatewayReplyRuntimeForTest({ force: true });
+    const spy = mockLifecycleReply("peer-target", "peer answer", true);
+
+    const result = await send(
+      { sessionKey: target },
+      "status please",
+      { agentSessionKey: "agent:main:main", config: allSessions },
+      0,
+    );
+    expect
+      .soft(result.details)
+      .toMatchObject({ status: "accepted", delivery: { status: "skipped" } });
+    await waitForGatewayActiveWork(SESSION_SEND_E2E_TIMEOUT_MS);
+
+    expect(spy.mock.calls.map(([opts]) => opts.sessionKey)).toEqual([target]);
+  },
 );

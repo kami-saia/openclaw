@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { readRequestText } from "../../test/helpers/gateway-integration-fixtures.js";
 import { createManagedHandoffTestBinding } from "../../test/helpers/managed-handoff-isolation.js";
 import { startOpenAiResponsesModelServer } from "../../test/helpers/openai-responses-model-fixture.js";
@@ -24,7 +24,6 @@ import {
 import { subscribeSubagentRunChanges } from "../agents/subagents/registry/subagent-registry-publication.js";
 import { resetSubagentRegistryForTests } from "../agents/subagents/registry/subagent-registry.test-helpers.js";
 import type { SubagentRunRecord } from "../agents/subagents/registry/subagent-registry.types.js";
-import { forkFireAndForgetTesting } from "../agents/tools/sessions-send-fork-fire-and-forget.js";
 import {
   loadTranscriptEvents,
   listSessionPendingInputs,
@@ -34,7 +33,7 @@ import { onAgentEvent } from "../infra/agent-events.js";
 import { formatErrorMessageWithCode } from "../infra/errors.js";
 import { resolvePluginArtifactDeclaredSurface } from "../plugins/capability-artifact.js";
 import { resolvePluginCapabilityConsent } from "../plugins/capability-consent.js";
-import { computeDeclaredSurfaceHash } from "../plugins/capability-summary.js";
+import { computeDeclaredSurfaceHash } from "../plugins/declared-surface-hash.js";
 import { getPluginInstance, type PluginInstanceHandle } from "../plugins/plugin-instance-scope.js";
 import { watchPluginReplacement } from "../plugins/plugin-replacement-watchers.js";
 import { getActivePluginRegistry } from "../plugins/runtime.js";
@@ -56,10 +55,6 @@ import {
 import { createSubagentModelConfig } from "./server.subagent-stop-settlement.product.test-support.js";
 import { disconnectGatewayClient, startGatewayWithClient } from "./test-helpers.e2e.js";
 import { kernelGatewayTestStateOptions } from "./test-helpers.env.js";
-
-// FORK(fire-and-forget): these product cases require upstream's announce-back flow.
-beforeEach(() => forkFireAndForgetTesting.setForTest(false));
-afterEach(() => forkFireAndForgetTesting.reset());
 
 const ROOT = "Create a child, then deliver the original continuation exactly once.";
 const CHILD = "Pause for the requester, then finish when the original continuation arrives.";

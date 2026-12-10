@@ -30,6 +30,11 @@ type CronJobMutationOptions = Pick<
   bindSourceConversation?: NonNullable<CronStoredJob["sourceConversation"]>;
   transferOwnerSession?: CronOwnerSessionTransfer;
   watchedCommandExited?: true;
+  offerOwnerProfileId?: string | null;
+  expectedOfferedOwner?: string;
+  requireOwnerReauthorization?: true;
+  operatorSourceCaptured?: true;
+  adoptPersonalOwner?: CronStoredJob["owner"];
   captured: boolean;
   runtimeAuthority?: CronRuntimeAuthority;
 };

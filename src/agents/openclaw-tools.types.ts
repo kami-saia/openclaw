@@ -1,4 +1,3 @@
-import type { TaskSuggestionDeliveryMode } from "../auto-reply/get-reply-options.types.js";
 import type { ChatType } from "../channels/chat-type.js";
 import type { InboundEventKind } from "../channels/inbound-event/kind.js";
 import type { ConversationReadInvocationOrigin } from "../channels/plugins/conversation-read-origin.js";
@@ -15,6 +14,7 @@ import type {
 import type { PreparedPairedComputerUse } from "./computer-use-node-capabilities.js";
 import type { resolveConversationQuestionInputMode } from "./conversation-capability-profile.js";
 import type { ConversationRecallContext } from "./conversation-recall.types.js";
+import type { EmbeddedRunFastModeParam } from "./embedded-agent-runner/run/types.js";
 import type { ExecPolicyOverrides, ExecSessionDefaults } from "./exec-defaults.js";
 import type { InstalledSkill } from "./installed-skill-catalog.js";
 import type { ModelAwareToolContext } from "./openclaw-tools.model-context.js";
@@ -22,7 +22,6 @@ import type { SandboxFsBridge } from "./sandbox/fs-bridge.js";
 import type { SpillOwner } from "./sessions/tools/private-temp-file.js";
 import type { SpawnedToolContext } from "./spawned-context.js";
 import type { ToolFsPolicy } from "./tool-fs-policy.js";
-import type { createCompactTool } from "./tools/compact-tool.js";
 import type { CronToolOptions } from "./tools/cron-tool.types.js";
 import type { QuestionPromptDelivery } from "./tools/question-prompt-send.js";
 import type {
@@ -32,6 +31,7 @@ import type {
 
 /** Options shared by the coding-tool factory and its OpenClaw tool surface. */
 export type OpenClawSharedToolsOptions = {
+  requesterFastMode?: EmbeddedRunFastModeParam;
   spillOwner?: SpillOwner;
   /** Reads the sticky untrusted-content flag for the current user turn. */
   isTurnTainted?: () => boolean;
@@ -197,6 +197,8 @@ export type OpenClawToolsOptions = {
   sandboxReadOnlyResourceMounts?: readonly { hostPath: string; containerPath: string }[];
   /** Prepared effective read authorization for exporting sandbox workspace media. */
   sandboxWorkspaceMediaReadAllowed?: boolean;
+  /** Admitted turn policy for media-reference host-root expansion. */
+  mediaHostReadAllowed?: boolean;
   fsPolicy?: ToolFsPolicy;
   sandboxed?: boolean;
   cronSandboxContext?: CronToolOptions["sandboxContext"];
@@ -223,25 +225,6 @@ export type OpenClawToolsOptions = {
   requireCronCreationPlan?: boolean;
   /** Process-local completion authority restricted to the current source conversation. */
   sourceReplyOnly?: boolean;
-  /** Action sink available for model-proposed follow-up tasks. */
-  taskSuggestionDeliveryMode?: TaskSuggestionDeliveryMode;
-  inboundEventKind?: InboundEventKind;
-  /** If true, omit the message tool from the tool list. */
-  disableMessageTool?: boolean;
-  swarmCollector?: boolean;
-  swarmOutputSchema?: Record<string, unknown>;
-  /** If true, include the heartbeat response tool for structured heartbeat outcomes. */
-  enableHeartbeatTool?: boolean;
-  /** FORK: live SessionManager for the agent-driven `compact` tool. */
-  getSessionManager?: Parameters<typeof createCompactTool>[0]["getSessionManager"];
-  /** FORK: session store handle so `compact` can update the compaction counter. */
-  getSessionStoreContext?: Parameters<typeof createCompactTool>[0]["getSessionStoreContext"];
-  /** FORK: refresh live agent messages after an agent-driven compaction. */
-  updateAgentMessagesAfterCompaction?: Parameters<
-    typeof createCompactTool
-  >[0]["updateAgentMessagesAfterCompaction"];
-  /** FORK: run `compact` session writes inside the embedded attempt write lock. */
-  withSessionWriteLock?: Parameters<typeof createCompactTool>[0]["withSessionWriteLock"];
   /**
    * Re-checked immediately before a collector result is persisted. Supplied by
    * callers whose collector authority can be revoked while a tool call is

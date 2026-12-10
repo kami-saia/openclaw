@@ -15,15 +15,13 @@ export async function recordMemoryFlushSuccess(
   { sessionKey, storePath }: Pick<MemoryFlushRunParams, "sessionKey" | "storePath">,
   compactionCount: number,
   initialSessionEntry?: SessionEntry,
-  // FORK(memory-flush re-arm, 302d5e072d2): signal-time context size, read by shouldRunMemoryFlush.
-  extraFields: { totalTokens?: number } = {},
 ): Promise<MemoryFlushResult> {
   let sessionEntry = initialSessionEntry;
   if (storePath && sessionKey) {
     try {
       const updatedEntry = await updateSessionEntry(
         { storePath, sessionKey },
-        async () => ({ memoryFlush: { kind: "succeeded", compactionCount, ...extraFields } }),
+        async () => ({ memoryFlush: { kind: "succeeded", compactionCount } }),
         { skipMaintenance: true, takeCacheOwnership: true },
       );
       sessionEntry = updatedEntry ?? sessionEntry;

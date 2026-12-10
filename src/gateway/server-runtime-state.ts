@@ -140,6 +140,8 @@ export async function createGatewayHttpTransport(params: {
   wss: WebSocketServer;
   preauthConnectionBudget: PreauthConnectionBudget;
   portalService: GatewayPortalService;
+  /** Opens config-permanent portals once the listener is up; `onChanged` publishes their arrival. */
+  startPermanentPortals: (onChanged: () => void) => void;
   getTailscaleIngressEndpoint: () => GatewayTailscaleIngressEndpoint | undefined;
   getMcpAppSandboxPort: () => number | undefined;
   ensureSandboxHostPort: () => Promise<number>;
@@ -336,6 +338,7 @@ export async function createGatewayHttpTransport(params: {
     httpBindHosts,
     httpServers,
     ingress: params.cfg.gateway?.portals?.ingress,
+    permanent: params.cfg.gateway?.portals?.permanent,
     managedTailscale: Boolean(managedTailscaleMode),
     gatewayOrigins: [
       params.cfg.gateway?.publicOrigin,
@@ -629,6 +632,8 @@ export async function createGatewayHttpTransport(params: {
     wss,
     preauthConnectionBudget,
     portalService,
+    startPermanentPortals: (onChanged) =>
+      portalService.startPermanent({ onChanged, warn: (message) => params.log.warn(message) }),
     getTailscaleIngressEndpoint: () => tailscaleIngressEndpoint,
     getMcpAppSandboxPort: () => mcpAppSandboxPort,
     ensureSandboxHostPort,

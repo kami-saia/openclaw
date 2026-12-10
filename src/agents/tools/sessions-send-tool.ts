@@ -16,7 +16,6 @@ import {
   PLACED_SESSIONS_SEND_DESCRIPTION,
 } from "./sessions-placement-tool-contract.js";
 import { executeSessionsSend } from "./sessions-send-executor.js";
-import { isForkFireAndForget } from "./sessions-send-fork-fire-and-forget.js";
 import { sendFailure } from "./sessions-send-helpers.js";
 import { createSelfHeldSendRetainer } from "./sessions-send-self-hold.js";
 import { withSessionsSendRequesterSource } from "./sessions-send-session-source.js";
@@ -28,8 +27,6 @@ import {
 import { SessionsSendToolSchema, SessionsSendOutputSchema } from "./sessions-send-tool.schema.js";
 import type { SessionsSendToolOptions } from "./sessions-send-tool.types.js";
 
-// FORK(fire-and-forget): flag lives beside the executor; re-exported for tests.
-export { forkFireAndForgetTesting } from "./sessions-send-fork-fire-and-forget.js";
 const SESSIONS_SEND_ADMISSION_TIMEOUT_MS = 30_000;
 
 export function createSessionsSendTool(opts?: SessionsSendToolOptions): AnyAgentTool {
@@ -63,8 +60,7 @@ async function executeSessionsSendWithDeadline(
 ) {
   const params = isRecord(args) ? args : {};
   const mode = readSessionsSendMode(params);
-  // FORK(fire-and-forget): default to 0 (admission only) when the fork flag is on.
-  const timeoutSeconds = readSessionsSendTimeout(params, mode, isForkFireAndForget() ? 0 : 30);
+  const timeoutSeconds = readSessionsSendTimeout(params, mode);
   const timeoutMs =
     SESSIONS_SEND_ADMISSION_TIMEOUT_MS +
     (finiteSecondsToTimerSafeMilliseconds(timeoutSeconds) ?? 0);

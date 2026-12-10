@@ -23,6 +23,7 @@ import {
   type BrowserNavigationPolicyOptions,
   withBrowserNavigationPolicy,
 } from "./navigation-guard.js";
+import { withPageDocumentRead } from "./pw-document-policy.js";
 import { createDownloadCaptureForPage } from "./pw-download-capture.js";
 import type { RoleRefMap } from "./pw-role-snapshot.js";
 import { closeResolvedPageViaPlaywright } from "./pw-session-actions.js";
@@ -107,6 +108,7 @@ function buildStoredAriaRefs(nodes: AriaSnapshotNode[]): Record<string, StoredSn
 /** Publish raw or finalized snapshot refs into the Playwright action cache. */
 export async function storeSnapshotRefsViaPlaywright(opts: {
   cdpUrl: string;
+  cdpPolicy: SsrFPolicy;
   targetId?: string;
   page?: Page;
   nodes?: AriaSnapshotNode[];
@@ -121,6 +123,7 @@ export async function storeSnapshotRefsViaPlaywright(opts: {
     opts.page ??
     (await getPageForTargetId({
       cdpUrl: opts.cdpUrl,
+      cdpPolicy: opts.cdpPolicy,
       targetId: opts.targetId,
     }));
   ensurePageState(page);
@@ -171,6 +174,7 @@ export async function storeSnapshotRefsViaPlaywright(opts: {
 /** Captures a raw accessibility tree snapshot and stores matching role refs. */
 export async function snapshotAriaViaPlaywright(opts: {
   cdpUrl: string;
+  cdpPolicy: SsrFPolicy;
   targetId?: string;
   limit?: number;
   timeoutMs?: number;
@@ -180,6 +184,7 @@ export async function snapshotAriaViaPlaywright(opts: {
   const limit = resolveIntegerOption(opts.limit, 500, { min: 1, max: 2000 });
   const page = await prepareSnapshotPageViaPlaywright({
     cdpUrl: opts.cdpUrl,
+    cdpPolicy: opts.cdpPolicy,
     targetId: opts.targetId,
     ssrfPolicy: opts.ssrfPolicy,
   });
@@ -205,6 +210,7 @@ export async function snapshotAriaViaPlaywright(opts: {
       const formatted = formatAriaSnapshot(nodes, limit);
       await storeSnapshotRefsViaPlaywright({
         cdpUrl: opts.cdpUrl,
+        cdpPolicy: opts.cdpPolicy,
         targetId: opts.targetId,
         nodes: formatted,
         page,
@@ -220,6 +226,7 @@ export async function snapshotAriaViaPlaywright(opts: {
 export async function navigateViaPlaywright(
   opts: {
     cdpUrl: string;
+    cdpPolicy: SsrFPolicy;
     targetId?: string;
     assertCurrent?: InteractionTargetOptions["assertCurrent"];
     resolveOperationTarget?: () => string | undefined | Promise<string | undefined>;
@@ -352,12 +359,12 @@ export async function navigateViaPlaywright(
         cdpUrl: opts.cdpUrl,
         page,
         targetId: opts.targetId,
-        ssrfPolicy: opts.ssrfPolicy,
+        cdpPolicy: opts.cdpPolicy,
       }).catch(() => {});
     }
     if (opts.resolveOperationTarget) {
       // Auto-attach completes during reconnect; only then can the same tab owner prove its new ID.
-      await connectBrowser(opts.cdpUrl, opts.ssrfPolicy, opts.relayReference);
+      await connectBrowser(opts.cdpUrl, opts.cdpPolicy, opts.relayReference);
       const replacementTargetId = await opts.resolveOperationTarget();
       if (!replacementTargetId) {
         throw new BrowserTabNotFoundError({ input: currentTargetId });
@@ -443,11 +450,10 @@ export async function closePageViaPlaywright(opts: InteractionTargetOptions): Pr
   });
 }
 
-export async function pdfViaPlaywright(opts: {
-  cdpUrl: string;
-  targetId?: string;
-}): Promise<{ buffer: Buffer }> {
+export async function pdfViaPlaywright(
+  opts: InteractionTargetOptions,
+): Promise<{ buffer: Buffer }> {
   const page = await getPageForTargetId(opts);
-  const buffer = await page.pdf({ printBackground: true });
+  const buffer = await withPageDocumentRead(page, opts, () => page.pdf({ printBackground: true }));
   return { buffer };
 }
