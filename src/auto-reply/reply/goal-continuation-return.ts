@@ -196,6 +196,17 @@ export function bindCreatedGoalContinuation(params: GoalToolContinuation): void 
   }
 }
 
+/**
+ * FORK: an agent-resumed Goal joins this execution's return (yields/deferral attach to it)
+ * without touching its recorded starter; like /goal resume, resuming is not starting.
+ */
+export function bindResumedGoalContinuation(params: GoalToolContinuation): void {
+  const owner = activeGoalReturnForTool(params);
+  if (owner && !owner.continuation) {
+    owner.continuation = { ...owner.params.expectedSession, goalId: params.goalId };
+  }
+}
+
 /** Only the committed completion of this return's goal permits its next explicit creation. */
 export function releaseCompletedGoalContinuation(params: GoalToolContinuation): void {
   const owner = activeGoalReturnForTool(params);

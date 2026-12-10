@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import {
   bindCreatedGoalContinuation,
+  bindResumedGoalContinuation,
   releaseCompletedGoalContinuation,
 } from "../../auto-reply/reply/goal-continuation-return.js";
 import { SessionGoalTransitionError } from "../../config/sessions/goals-transitions.js";
@@ -92,7 +93,7 @@ export function createGetGoalTool(options: GoalToolOptions): AnyAgentTool {
           ? {
               nextAction:
                 // FORK: name the self-resume path for paused/blocked goals.
-                "This goal is not being pursued automatically. Continue work authorized by the current user request within its actual permissions; Goal Resume is not a prerequisite for this turn. Do not resume the goal merely to execute this turn. If the goal is paused or blocked and its pursuit should continue (the blocker is gone or the user asked), call update_goal with status active. Do not open a blocking question for Goal Resume: native session controls may require this run to finish first.",
+                "This goal is not being pursued automatically. Continue work authorized by the current user request within its actual permissions; Goal Resume is not a prerequisite for this turn. Do not resume the goal merely to execute this turn. To restart pursuit, call update_goal with status active: for a blocked goal once its blocker is resolved or the user asks; for a paused goal when the user asks to continue it, or when it was paused by a failed run (error/timeout note) whose cause is resolved. Do not open a blocking question for Goal Resume: native session controls may require this run to finish first.",
             }
           : {}),
       });
@@ -133,7 +134,7 @@ export function createUpdateGoalTool(options: GoalToolOptions): AnyAgentTool {
     name: "update_goal",
     displaySummary: "Complete, block or resume a thread goal",
     description:
-      "Mark the session goal complete only when the full objective is verified and no required work remains. Keep working while you can make meaningful progress within the session's authorization. Mark the goal blocked immediately when a confirmed authorization limit prevents a required action and no meaningful authorized work remains. A failed capability check alone leaves authorization for the required action unknown. Follow the normal approval flow while an approval is pending. For other blockers, wait until the same blocker recurs on at least three consecutive goal turns and no meaningful progress is possible without user input or an external change. Count those turns from the most recent resume. Difficulty, incomplete work, or a nearly exhausted budget do not justify completion or blocking. Set status active to resume this session's own paused or blocked goal once its blocker is resolved or the user asks to continue; budget-limited or exhausted goals stay with the user. After updating the goal, give the requested visible final response. If blocked, explain what would unblock the goal.",
+      "Mark the session goal complete only when the full objective is verified and no required work remains. Keep working while you can make meaningful progress within the session's authorization. Mark the goal blocked immediately when a confirmed authorization limit prevents a required action and no meaningful authorized work remains. A failed capability check alone leaves authorization for the required action unknown. Follow the normal approval flow while an approval is pending. For other blockers, wait until the same blocker recurs on at least three consecutive goal turns and no meaningful progress is possible without user input or an external change. Count those turns from the most recent resume. Difficulty, incomplete work, or a nearly exhausted budget do not justify completion or blocking. Set status active to resume this session's own goal: a blocked goal once its blocker is resolved or the user asks; a paused goal when the user asks to continue it, or when a failed run (error/timeout note) paused it and the cause is resolved. Budget-limited or exhausted goals stay with the user. After updating the goal, give the requested visible final response. If blocked, explain what would unblock the goal.",
     parameters: UpdateGoalToolSchema,
     execute: async (_toolCallId, args) => {
       const params = args as Record<string, unknown>;
@@ -148,7 +149,7 @@ export function createUpdateGoalTool(options: GoalToolOptions): AnyAgentTool {
             actor: { type: "agent", id: scope.sessionKey },
             ...(note ? { note } : {}),
           });
-          bindCreatedGoalContinuation({ ...scope, runId: options.runId, goalId: goal.id });
+          bindResumedGoalContinuation({ ...scope, runId: options.runId, goalId: goal.id });
           return jsonResult({
             status: "updated",
             goal,

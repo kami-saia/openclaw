@@ -41,6 +41,9 @@ import { mintReplyMessageActionTurnCapability } from "./agent-runner-utils.js";
 import {
   bindGoalContinuationExecution,
   bindCreatedGoalContinuation,
+  bindResumedGoalContinuation,
+  readGoalStarter,
+  recordGoalStarter,
   promoteGoalContinuationYield,
   withGoalContinuationSettlement,
   readGoalContinuationContext,
@@ -545,6 +548,34 @@ describe("Goal return from committed child custody", () => {
     if (shouldContinue) {
       expect(vi.mocked(enqueueFollowupRun).mock.calls[0]?.[1].goalContinuation).toEqual(identity);
     }
+  });
+
+  // FORK: agent self-resume binds the return without replacing the Goal's starter.
+  it("binds an agent-resumed Goal to its chat return and keeps its starter", async () => {
+    const f = retainedGoal();
+    f.params.initialGoalId = undefined;
+    f.params.expectedSession = { ...identity };
+    const original = createTestOperatorAuthority({
+      profileId: "starter",
+      scopes: ["operator.write"],
+    });
+    const goal = { sessionKey: f.params.sessionKey, goalId: identity.goalId };
+    recordGoalStarter(goal, original);
+    f.retain(() => {
+      bindResumedGoalContinuation({
+        runId: f.params.sourceRunId,
+        sessionKey: f.params.sessionKey,
+        agentId: "main",
+        storePath: f.params.storePath,
+        goalId: identity.goalId,
+      });
+    });
+    f.operation.complete();
+    expect(f.publish()?.text).toContain("Active goal: Finish the checklist");
+    await f.finish();
+    expect(enqueueFollowupRun).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(enqueueFollowupRun).mock.calls[0]?.[1].goalContinuation).toEqual(identity);
+    expect(readGoalStarter(goal)).toBe(original);
   });
 
   it.each([false, true])(

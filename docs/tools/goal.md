@@ -157,6 +157,9 @@ clear that goal explicitly; completion allows the next goal to start.
   do not pause it.
 - `blocked`: the agent or operator reported a real blocker. `/goal resume`
   makes it active again when new information or state is available.
+- FORK: the agent can resume its own `paused` or `blocked` goal with `update_goal`
+  status `active` (blocker resolved, failed-run cause fixed, or you asked). It keeps
+  the goal's starter; limited, complete, or budget-exhausted goals stay with you.
 - `budget_limited`: the configured token budget was reached. `/goal resume`
   restarts pursuit from the same objective with a fresh budget window.
 - `usage_limited`: reserved for a future usage-limit stop state. `/goal

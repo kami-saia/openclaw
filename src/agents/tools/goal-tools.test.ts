@@ -221,6 +221,7 @@ describe("goal tools", () => {
 
   it.each([
     [{ status: "budget_limited" as const }, "only the user can resume it"],
+    [{ status: "usage_limited" as const }, "only the user can resume it"],
     [{ status: "complete" as const }, "only the user can resume it"],
     [{ status: "paused" as const, tokenBudget: 10, tokensUsed: 10 }, "budget is exhausted"],
     [{ status: "active" as const }, "goal is already active"],
@@ -239,6 +240,14 @@ describe("goal tools", () => {
       nextAction: expect.stringContaining("Do not retry the resume"),
     });
     expect(readGoal()).toEqual(original);
+  });
+
+  it("refuses agent resume when the session has no goal", async () => {
+    const { options } = await createStoreConfig("global");
+    const result = await createUpdateGoalTool(options).execute("call-resume-none", {
+      status: "active",
+    });
+    expect(result.details).toMatchObject({ status: "error", error: "goal not found" });
   });
 
   it("keeps missing-session failures on the generic error path", async () => {
