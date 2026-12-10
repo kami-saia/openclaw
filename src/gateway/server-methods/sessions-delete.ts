@@ -57,7 +57,7 @@ import { prepareSessionWorkerPlacementRetirement } from "../worker-environments/
 import { emitSessionsChanged } from "./session-change-event.js";
 import {
   prepareSessionLifecycleDrain,
-  SessionLifecycleWorkspaceRecoveryError,
+  SessionLifecycleDrainError,
   type SessionLifecycleDrain,
 } from "./sessions-lifecycle-drain.js";
 import { isAgentMainSessionKey, requireSessionKey, sessionLog } from "./sessions-shared.js";
@@ -433,7 +433,7 @@ async function deleteGatewaySessionInScope(
           if (error instanceof SessionDeletionError) {
             throw error;
           }
-          if (error instanceof SessionLifecycleWorkspaceRecoveryError) {
+          if (error instanceof SessionLifecycleDrainError) {
             throw new SessionDeletionError(error.error);
           }
           throw new SessionDeletionError(

@@ -42,6 +42,7 @@ const SESSION_ENTRY_RESERVED_SLOT_KEY_LIST = [
   "spawnedWorkspaceDir",
   "spawnedCwd",
   "permissionMode",
+  "fullAccessConsentSessionId",
   "sessionRoot",
   "sessionDiffBaseline",
   "sessionDiffBaselineCapture",

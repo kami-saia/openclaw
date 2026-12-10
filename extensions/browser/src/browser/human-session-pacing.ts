@@ -163,6 +163,7 @@ export async function applySessionPacingBeforeNavigation(params: {
   if (!isSessionPacingEnabled()) {
     return 0;
   }
+  // SAFETY: Playwright pages are objects; used only as a WeakMap identity key.
   const state = pacingStateByPage.get(params.page as object);
   if (!state) {
     // First navigation on this page: nothing was read yet, so nothing to pace.
@@ -198,6 +199,7 @@ export async function recordNavigationForPacing(page: PacingPage): Promise<void>
   const contentLength = await Promise.resolve()
     .then(() => page.evaluate<number>("document.body ? document.body.innerText.length : 0"))
     .catch(() => 0);
+  // SAFETY: Playwright pages are objects; used only as a WeakMap identity key.
   pacingStateByPage.set(page as object, {
     lastNavigationAtMs: Date.now(),
     lastContentLength: typeof contentLength === "number" ? contentLength : 0,

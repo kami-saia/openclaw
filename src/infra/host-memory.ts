@@ -92,21 +92,44 @@ function readProcessCgroupV2View() {
 export type ProcessMemory = { limitBytes: number; availableBytes: number | undefined };
 
 function readProcessMemoryIn(view: ReturnType<typeof readCgroupV2View>): ProcessMemory {
-  // libuv reads only the leaf (a delegated mount's unmapped path), and counts file cache as used.
-  const memory = view?.verified ? readCgroupMemory(view) : undefined;
-  // An ordinary view without readable memory controllers keeps libuv's host reading.
-  if (memory) {
-    return memory;
+  // libuv reads the leaf too (a delegated mount's unmapped path), but counts file cache as used.
+  const leaf = view?.verified ? readLeafCgroupMemory(view) : undefined;
+  // An ordinary leaf without memory files, such as the root cgroup, keeps libuv's host reading.
+  const memory =
+    leaf && (view?.delegated || leaf.availableBytes !== undefined)
+      ? leaf
+      : {
+          limitBytes: process.constrainedMemory(),
+          availableBytes: readProcessAvailableMemoryBytes(),
+        };
+  for (const directory of view?.verified ? view.directories : []) {
+    if (directory === view?.leaf) {
+      continue;
+    }
+    const limit = Math.min(
+      readCgroupV2Number(directory, "memory.high", view?.overmounts) ?? Infinity,
+      readCgroupV2Number(directory, "memory.max", view?.overmounts) ?? Infinity,
+    );
+    if (!Number.isFinite(limit)) {
+      continue;
+    }
+    memory.limitBytes = Math.min(memory.limitBytes || Infinity, limit);
+    // Shared ancestors include sibling charges; the tightest headroom need not own the lowest cap.
+    const current = readCgroupV2Number(directory, "memory.current", view?.overmounts);
+    memory.availableBytes =
+      current === undefined || memory.availableBytes === undefined
+        ? undefined
+        : Math.min(
+            memory.availableBytes,
+            Math.max(0, limit - cgroupV2WorkingSetBytes(directory, current, view?.overmounts)),
+          );
   }
-  return {
-    limitBytes: process.constrainedMemory(),
-    availableBytes: readProcessAvailableMemoryBytes(),
-  };
+  return memory;
 }
 
 /**
- * The minimum process memory limit and headroom across visible cgroup-v2 ancestors.
- * Each controller counts its own working set, excluding reclaimable inactive file cache.
+ * The process memory limit and headroom bounded by each visible cgroup-v2 ancestor's own
+ * working set, so inactive file cache the kernel reclaims on demand is available, not used.
  */
 export function readProcessMemory(): ProcessMemory {
   return readProcessMemoryIn(readProcessCgroupV2View());
@@ -323,46 +346,6 @@ function readLeafCgroupMemory(view: NonNullable<ReturnType<typeof readCgroupV2Vi
   return { limitBytes: Math.min(limitBytes || Infinity, readLibuvMemoryRlimit()), availableBytes };
 }
 
-/** Combine each visible ancestor's own allowance, not its charge against another limit. */
-function readCgroupMemory(view: NonNullable<ReturnType<typeof readCgroupV2View>>) {
-  const leaf = readLeafCgroupMemory(view);
-  let limitBytes = leaf.limitBytes;
-  let availableBytes = leaf.availableBytes;
-  let hasAncestorLimit = false;
-  let unknownHeadroom =
-    availableBytes === undefined && (view.delegated || Number.isFinite(limitBytes));
-  for (const directory of view.directories) {
-    if (directory === view.leaf) {
-      continue;
-    }
-    const limit = Math.min(
-      readCgroupV2Number(directory, "memory.high", view.overmounts) ?? Infinity,
-      readCgroupV2Number(directory, "memory.max", view.overmounts) ?? Infinity,
-    );
-    // The real root has no limit files; unlimited or absent ancestors impose no allowance.
-    if (!Number.isFinite(limit)) {
-      continue;
-    }
-    hasAncestorLimit = true;
-    limitBytes = Math.min(limitBytes, limit);
-    const current = readCgroupV2Number(directory, "memory.current", view.overmounts);
-    if (current === undefined) {
-      // A looser ancestor cannot establish the remaining allowance of this controller.
-      unknownHeadroom = true;
-      continue;
-    }
-    const remaining = Math.max(
-      0,
-      limit - cgroupV2WorkingSetBytes(directory, current, view.overmounts),
-    );
-    availableBytes = Math.min(availableBytes ?? Infinity, remaining);
-  }
-  if (!view.delegated && leaf.availableBytes === undefined && !hasAncestorLimit) {
-    return undefined;
-  }
-  return { limitBytes, availableBytes: unknownHeadroom ? undefined : availableBytes };
-}
-
 /** Read cgroup-v2 limits through visible ancestors, including a namespaced mount root. */
 export function readCgroupV2MemoryLimits(files: readonly string[]): Record<string, number> {
   const limits: Record<string, number> = {};
@@ -403,8 +386,8 @@ export function captureCgroupV2WorkingSetReader(): (() => number | undefined) | 
   };
 }
 
-// Minimum limit and minimum headroom may belong to different controllers. Their ratio does not
-// subsume each shared ancestor's pressure, so compare its own charge with its own limit too.
+// The allowance's minimum limit and headroom can belong to different cgroups. Keep each
+// shared ancestor's pressure ratio relative to its own reclaim or hard limit.
 function isCgroupV2AncestorPressured(view: ReturnType<typeof readCgroupV2View>): boolean {
   if (!view?.verified) {
     return false;

@@ -6,10 +6,12 @@ const stageSessionPendingInput = vi.fn(async (_target: unknown, _options: unknow
   state: "pending",
 }));
 
+// mock-isolation: pending-input staging is captured without touching the session database.
 vi.mock("../config/sessions/session-accessor.pending-inputs.js", () => ({
   stageSessionPendingInput: (target: unknown, options: unknown) =>
     stageSessionPendingInput(target, options),
 }));
+// mock-isolation: no queued chat admission state in this scenario.
 vi.mock("../gateway/queued-chat-input-admission.js", () => ({
   readQueuedChatInputAdmission: () => undefined,
 }));

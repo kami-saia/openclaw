@@ -37,6 +37,7 @@ import {
   resolveOpenClawIdTunnelPrincipal,
   type OpenClawIdTunnelPrincipal,
 } from "./openclaw-id/tunnel-principal.js";
+import { matchesVerifiedIdentity } from "./operator-identity-scopes.js";
 import {
   isNamedOperatorRoleEnforcementEnabled,
   isOperatorRoleEnforcedFor,
@@ -137,7 +138,7 @@ function hasExplicitSharedSecretAuth(connectAuth?: ConnectAuth | null): boolean 
   );
 }
 
-function resolveConnectSecret(
+export function resolveConnectSecret(
   mode: "token" | "password",
   connectAuth?: ConnectAuth | null,
 ): string | undefined {
@@ -257,7 +258,10 @@ function isTrustedProxyUserAllowed(
   users: readonly string[],
 ): boolean {
   const allowUsers = trustedProxy?.allowUsers;
-  return !allowUsers?.length || users.some((user) => allowUsers.includes(user));
+  return (
+    !allowUsers?.length ||
+    users.some((user) => allowUsers.some((identity) => matchesVerifiedIdentity(identity, user)))
+  );
 }
 
 async function authorizeTrustedProxy(params: {

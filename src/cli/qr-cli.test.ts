@@ -77,9 +77,11 @@ vi.mock("../media/qr-terminal.ts", () => ({
 vi.mock("./command-secret-gateway.js", () => ({
   resolveCommandSecretRefsViaGateway: mocks.resolveCommandSecretRefsViaGateway,
 }));
+// mock-isolation: QR tests must not take the real local state lock.
 vi.mock("./local-state-owner.js", () => ({
   runWithLocalStateOwner: mocks.runWithLocalStateOwner,
 }));
+// mock-isolation: QR tests must not dial a real Gateway.
 vi.mock("./gateway-rpc.js", () => ({
   callGatewayFromCliWithTransport: mocks.callGatewayFromCliWithTransport,
   canFallbackToImplicitLocalGateway: mocks.canFallbackToImplicitLocalGateway,

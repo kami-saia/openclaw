@@ -50,6 +50,7 @@ function isAbandonedPreparationClaim(
   if (queueName !== OUTBOUND_DELIVERY_PREPARATION_QUEUE_NAME || status !== "pending") {
     return false;
   }
+  // SAFETY: pending rows carry the queue entry shape; preparationState is checked before use.
   const entry = loadDeliveryQueueEntryInDatabase(database, queueName, id, "pending") as {
     preparationState?: unknown;
     preparationLeaseExpiresAt?: unknown;

@@ -9,9 +9,10 @@ import {
 
 const HEX = "ab".repeat(32);
 
-function request(method: string, endpointId?: string): IncomingMessage {
+function request(method: string, endpointId?: string, url?: string): IncomingMessage {
   return {
     method,
+    ...(url === undefined ? {} : { url }),
     headers: endpointId === undefined ? {} : { "x-iroh-endpoint-id": endpointId },
   } as IncomingMessage;
 }
@@ -45,16 +46,14 @@ describe("withPairedTunnelRelayAccessRoute", () => {
     const route = withPairedTunnelRelayAccessRoute(hooks, () => service([`iroh:${HEX}`]));
 
     const claimed = response();
-    const req = { ...request("POST", HEX), url: "/__openclaw__/paired-tunnel/relay-access?x=1" };
-    await expect(route(req as IncomingMessage, claimed.res)).resolves.toBe(true);
+    const req = request("POST", HEX, "/__openclaw__/paired-tunnel/relay-access?x=1");
+    await expect(route(req, claimed.res)).resolves.toBe(true);
     expect(claimed.out).toMatchObject({ status: 200, body: "true" });
     expect(hooks).not.toHaveBeenCalled();
 
     for (const url of ["/hooks/wake", "/__openclaw__/paired-tunnel/relay-access/x"]) {
       const other = response();
-      await expect(
-        route({ ...request("POST", HEX), url } as IncomingMessage, other.res),
-      ).resolves.toBe(false);
+      await expect(route(request("POST", HEX, url), other.res)).resolves.toBe(false);
     }
     expect(hooks).toHaveBeenCalledTimes(2);
   });

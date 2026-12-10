@@ -268,6 +268,7 @@ export async function navigateViaPlaywright(
   let pageState = ensurePageState(page);
   // Session rhythm: dwell on the page we are leaving before loading the next one.
   await applySessionPacingBeforeNavigation({
+    // SAFETY: PacingPage is the structural subset of the Playwright Page we call.
     page: page as unknown as PacingPage,
     sleep: sleepWithAbort,
   });
@@ -404,6 +405,7 @@ export async function navigateViaPlaywright(
     throw err;
   }
   const finalUrl = navigationResult.download?.url || page.url();
+  // SAFETY: PacingPage is the structural subset of the Playwright Page we call.
   await recordNavigationForPacing(page as unknown as PacingPage);
   const targetId = (await pageTargetInfo(page).catch(() => null))?.targetId;
   return {

@@ -21,6 +21,7 @@ function readTableColumns(database: DatabaseSync, table: string): TableColumn[] 
     .prepare(`PRAGMA table_info(${quoteIdentifier(table)})`)
     .all()
     .map((row) => {
+      // SAFETY: PRAGMA table_info rows are plain objects; name/pk are type-checked below.
       const value = row as { name?: unknown; pk?: unknown };
       if (typeof value.name !== "string" || typeof value.pk !== "number") {
         throw new Error(`Unable to read columns for Git backup table ${table}.`);
@@ -101,6 +102,7 @@ function decodeSqliteValue(value: unknown): null | string | number | bigint | Bu
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Git backup row contains an invalid encoded value.");
   }
+  // SAFETY: the guard above rejected non-object and array values; keys are type-checked below.
   const record = value as Record<string, unknown>;
   if (Object.keys(record).length === 1 && typeof record.$int === "string") {
     return BigInt(record.$int);
@@ -154,6 +156,7 @@ export async function loadGitBackupTable(
     if (!line) {
       return;
     }
+    // SAFETY: rows are written by our own encoder as JSON objects; each value is decoded and validated.
     const parsed = JSON.parse(line) as Record<string, unknown>;
     pending.push(columns.map((column) => decodeSqliteValue(parsed[column.name])));
     pendingBytes += Buffer.byteLength(line);

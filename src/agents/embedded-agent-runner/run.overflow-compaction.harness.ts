@@ -688,6 +688,7 @@ export async function loadRunOverflowCompactionHarness(): Promise<{
   vi.doMock("../../infra/backoff.js", () => ({
     sleepWithAbort: mockedSleepWithAbort,
   }));
+  // mock-isolation: overflow scenarios inject their own context engine; the real registry would load plugins.
   vi.doMock("../../context-engine/registry.js", () =>
     createOverflowCompactionRegistryMock({
       resolveContextEngine: mockedResolveContextEngine,

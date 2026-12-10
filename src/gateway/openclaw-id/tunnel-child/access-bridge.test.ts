@@ -1,3 +1,4 @@
+/* oxlint-disable typescript/unbound-method -- assertions reference vi.fn() stream mocks, never invoked unbound. */
 import { describe, expect, it, vi } from "vitest";
 import {
   RELAY_ACCESS_ALPN,

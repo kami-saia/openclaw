@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const controller = vi.hoisted(() => ({ key: undefined as string | undefined }));
+// mock-isolation: controller lookup is driven per test without a real session store.
 vi.mock("./session-utils-core.js", () => ({
   resolveSessionChildController: () => controller.key,
 }));

@@ -37,6 +37,7 @@ it("sizes separately bundled project configs against one host reading", async ()
     vi.spyOn(os, "totalmem").mockReturnValue(512 * GiB),
     vi.spyOn(os, "freemem").mockReturnValue(256 * GiB),
   ];
+  // mock-isolation: scheduling must see a fixed memory capacity, not this host's cgroup.
   vi.doMock("../../scripts/lib/process-memory.mts", () => ({
     readProcessMemoryCapacity: () => ({
       capacityBytes: process.constrainedMemory(),
@@ -84,6 +85,7 @@ it("sizes from the shared ancestor budget rather than native leaf memory", async
     usageKnown: true,
     unresolved: false,
   }));
+  // mock-isolation: scheduling must see a fixed memory capacity, not this host's cgroup.
   vi.doMock("../../scripts/lib/process-memory.mts", () => ({
     readProcessMemoryCapacity: readMemory,
   }));

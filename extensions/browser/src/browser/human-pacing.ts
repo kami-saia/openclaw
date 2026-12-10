@@ -74,6 +74,7 @@ export async function typeWithHumanPacing(params: {
   pressKey: (char: string, delayMs: number) => Promise<void>;
   throwIfAborted?: () => void;
 }): Promise<void> {
+  // oxlint-disable-next-line typescript/no-misused-spread -- one key press per code point is what keyboard.press expects.
   const chars = [...params.text];
   for (let index = 0; index < chars.length; index += 1) {
     params.throwIfAborted?.();

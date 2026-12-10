@@ -64,6 +64,7 @@ export type IrohBinding = {
   bind(opts: {
     secretKey: Uint8Array;
     relayUrl?: string;
+    relayUrls?: string[];
     alpns?: Uint8Array[];
     bindAddr?: string;
     /** False binds no IP transports: the endpoint is reachable through its relay only. */

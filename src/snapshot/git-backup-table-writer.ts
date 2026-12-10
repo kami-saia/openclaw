@@ -38,9 +38,10 @@ export function gitBackupTableFiles(table: string, entry: GitBackupTableEntry): 
 export function isValidGitBackupChunkCount(chunks: unknown): boolean {
   return (
     chunks === undefined ||
-    (Number.isSafeInteger(chunks) &&
-      (chunks as number) >= 1 &&
-      (chunks as number) <= MAX_GIT_BACKUP_CHUNKS)
+    (typeof chunks === "number" &&
+      Number.isSafeInteger(chunks) &&
+      chunks >= 1 &&
+      chunks <= MAX_GIT_BACKUP_CHUNKS)
   );
 }
 
