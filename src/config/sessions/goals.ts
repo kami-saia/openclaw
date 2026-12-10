@@ -40,6 +40,52 @@ type UpdateSessionGoalStatusOptions = SessionGoalStoreOptions & {
 
 export const MODEL_UPDATABLE_SESSION_GOAL_STATUSES = ["complete", "blocked"] as const;
 
+// FORK: sessions may resume their own paused/blocked goal via update_goal status=active.
+// Budget-limited, usage-limited and completed goals still need the user/native controls.
+export const MODEL_RESUMABLE_SESSION_GOAL_STATUSES = ["paused", "blocked"] as const;
+
+export class SessionGoalAgentResumeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SessionGoalAgentResumeError";
+  }
+}
+
+/** FORK: agent-initiated resume; the guard runs on the fresh row inside the commit section. */
+export async function resumeSessionGoalByAgent(
+  options: SessionGoalStoreOptions & { note?: string },
+): Promise<SessionGoal> {
+  return updateSessionGoal(
+    options,
+    (entry, now) => {
+      const accounted = accountSessionGoalUsage(entry, now);
+      if (!accounted) {
+        throw new SessionGoalAgentResumeError("goal not found");
+      }
+      if (
+        !(MODEL_RESUMABLE_SESSION_GOAL_STATUSES as readonly string[]).includes(accounted.status)
+      ) {
+        throw new SessionGoalAgentResumeError(
+          accounted.status === "active"
+            ? "goal is already active"
+            : `goal is ${accounted.status}; only the user can resume it`,
+        );
+      }
+      if (accounted.tokenBudget !== undefined && accounted.tokensUsed >= accounted.tokenBudget) {
+        throw new SessionGoalAgentResumeError(
+          "goal budget is exhausted; only the user can resume it",
+        );
+      }
+      return buildUpdatedSessionGoalStatus(
+        entry,
+        { status: "active", ...(options.note ? { note: options.note } : {}) },
+        now,
+      );
+    },
+    (goal) => `goal status changed to ${goal.status}`,
+  );
+}
+
 function nowMs(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) ? value : Date.now();
 }

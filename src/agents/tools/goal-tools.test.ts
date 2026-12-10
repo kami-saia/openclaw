@@ -203,6 +203,44 @@ describe("goal tools", () => {
     });
   });
 
+  // FORK: self-resume of the session's own goal.
+  it.each(["paused", "blocked"] as const)("lets the agent resume its own %s goal", async (from) => {
+    const { options, readGoal } = await createStoreConfig("global", {
+      goal: makeGoal({ status: from, tokenBudget: 1000, tokensUsed: 10 }),
+    });
+    const tool = createUpdateGoalTool(options);
+
+    const result = await tool.execute("call-resume", { status: "active", note: "unblocked" });
+
+    expect(result.details).toMatchObject({
+      status: "updated",
+      goal: { id: "goal-1", status: "active", lastStatusNote: "unblocked" },
+    });
+    expect(readGoal()).toMatchObject({ id: "goal-1", status: "active" });
+  });
+
+  it.each([
+    [{ status: "budget_limited" as const }, "only the user can resume it"],
+    [{ status: "complete" as const }, "only the user can resume it"],
+    [{ status: "paused" as const, tokenBudget: 10, tokensUsed: 10 }, "budget is exhausted"],
+    [{ status: "active" as const }, "goal is already active"],
+  ])("refuses agent resume for %o", async (overrides, message) => {
+    const { options, readGoal } = await createStoreConfig("global", {
+      goal: makeGoal(overrides),
+    });
+    const tool = createUpdateGoalTool(options);
+    const original = readGoal();
+
+    const result = await tool.execute("call-resume-refused", { status: "active" });
+
+    expect(result.details).toMatchObject({
+      status: "error",
+      error: expect.stringContaining(message),
+      nextAction: expect.stringContaining("Do not retry the resume"),
+    });
+    expect(readGoal()).toEqual(original);
+  });
+
   it("keeps missing-session failures on the generic error path", async () => {
     const dir = tempDirs.make();
     const tool = createUpdateGoalTool({
