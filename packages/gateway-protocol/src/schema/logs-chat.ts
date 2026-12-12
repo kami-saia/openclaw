@@ -67,6 +67,8 @@ export const ChatHistoryParamsSchema = closedObject({
   sessionId: Type.Optional(NonEmptyString),
   maxChars: Type.Optional(Type.Integer({ minimum: 1, maximum: 500_000 })),
   toolResultMaxChars: Type.Optional(Type.Integer({ minimum: 1, maximum: 500_000 })),
+  /** FORK: omit tool results, tool calls, thinking and activity; pages may hold fewer rows than limit. */
+  textOnly: Type.Optional(Type.Boolean()),
 });
 
 /** Resolve a short chat link and fetch its first page under the same discovery policy. */

@@ -114,6 +114,8 @@ export type ChatHistoryPageParams = {
   responseHistoryBytes?: number;
   effectiveMaxChars: number;
   toolResultMaxChars?: number;
+  /** FORK: return only renderable conversation text; cursors still walk raw rows. */
+  textOnly?: boolean;
   offset: number | undefined;
   messageId: string | undefined;
   pageCursor?: ChatHistoryPageCursor;

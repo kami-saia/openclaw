@@ -523,6 +523,103 @@ describe("chat.history cursor catch-up", () => {
     expect(result.error).toMatchObject({ code: "INVALID_REQUEST" });
   });
 
+  // FORK: chat.history textOnly.
+  test("textOnly drops tool and thinking rows while the older cursor chain reaches the start", async () => {
+    const assistantWithTools = (text: string, callId: string) => [
+      { type: "thinking", thinking: "private plan" },
+      { type: "text", text },
+      { type: "toolCall", id: callId, name: "exec", arguments: { command: "ls" } },
+    ];
+    const events: unknown[] = [];
+    let parent: string | null = null;
+    const push = (
+      id: string,
+      role: string,
+      content: unknown,
+      extra: Record<string, unknown> = {},
+    ) => {
+      const event = transcriptEvent(id, parent, role, content);
+      Object.assign(event.message, extra);
+      events.push(event);
+      parent = id;
+    };
+    for (let turn = 0; turn < 6; turn++) {
+      push(`u${turn}`, "user", `question ${turn}`);
+      push(`a${turn}`, "assistant", assistantWithTools(`answer ${turn}`, `call${turn}`));
+      push(`r${turn}`, "toolResult", [{ type: "text", text: "x".repeat(2000) }], {
+        toolCallId: `call${turn}`,
+        toolName: "exec",
+      });
+      push(`t${turn}`, "assistant", [
+        { type: "toolCall", id: `only${turn}`, name: "exec", arguments: {} },
+      ]);
+      if (turn === 2) {
+        // Eight tool-only rows guarantee at least one raw page with nothing renderable.
+        for (let burst = 0; burst < 4; burst++) {
+          push(`bc${burst}`, "assistant", [
+            { type: "thinking", thinking: "private plan" },
+            { type: "toolCall", id: `burst${burst}`, name: "exec", arguments: {} },
+          ]);
+          push(`br${burst}`, "toolResult", [{ type: "text", text: "y".repeat(500) }], {
+            toolCallId: `burst${burst}`,
+            toolName: "exec",
+          });
+        }
+      }
+    }
+    const { context } = await createCursorSession(events);
+
+    const full = await callChat<{ messages: unknown[] }>(context, "chat.history", { limit: 4 });
+    const lean = await callChat<{ messages: unknown[]; olderCursor?: string }>(
+      context,
+      "chat.history",
+      { limit: 4, textOnly: true },
+    );
+    expect(full.ok && lean.ok).toBe(true);
+    expect(JSON.stringify(full.payload?.messages)).toContain("private plan");
+    const serialized = JSON.stringify(lean.payload);
+    expect(serialized).not.toContain("private plan");
+    expect(serialized).not.toContain("toolCall");
+    expect(serialized).not.toContain("xxxxxxxxxx");
+    expect(lean.payload).not.toHaveProperty("activity");
+    expect(lean.payload?.messages).toMatchObject([
+      { role: "user", __openclaw: { id: "u5" } },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "answer 5" }],
+        __openclaw: { id: "a5" },
+      },
+    ]);
+
+    // Walk the raw transcript to the beginning: cursors advance even when a page is all tools.
+    const seen = messageIds(lean.payload?.messages ?? []);
+    const cursors = new Set<string>();
+    let emptyPages = 0;
+    let cursor = lean.payload?.olderCursor;
+    for (let hop = 0; cursor && hop < 40; hop++) {
+      expect(cursors.has(cursor)).toBe(false);
+      cursors.add(cursor);
+      const older = await callChat<{ messages: unknown[]; olderCursor?: string }>(
+        context,
+        "chat.history",
+        { cursor, limit: 4, textOnly: true },
+      );
+      expect(older.ok).toBe(true);
+      expect(older.payload).not.toHaveProperty("inFlightRun");
+      expect(older.payload).not.toHaveProperty("activity");
+      expect(JSON.stringify(older.payload?.messages)).not.toContain("toolCall");
+      if ((older.payload?.messages ?? []).length === 0) {
+        emptyPages++;
+        expect(older.payload?.olderCursor).toEqual(expect.any(String));
+      }
+      seen.unshift(...messageIds(older.payload?.messages ?? []));
+      cursor = older.payload?.olderCursor;
+    }
+    expect(cursor).toBeUndefined();
+    expect(emptyPages).toBeGreaterThan(0);
+    expect(seen).toEqual(["u0", "a0", "u1", "a1", "u2", "a2", "u3", "a3", "u4", "a4", "u5", "a5"]);
+  });
+
   test("chat.startup returns startup projections with a delta", async () => {
     const { context, storePath } = await createCursorSession();
     context.readChatStartupProjection = async () => ({

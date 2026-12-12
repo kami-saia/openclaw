@@ -115,6 +115,7 @@ export async function handleChatHistoryRequest({
     maxBytes,
     pendingBefore,
     inputRunIds,
+    textOnly,
   } = params;
   const pageCursor = decodeChatHistoryPageCursor(cursor);
   const controlUi = isControlUiClient(client?.connect.client);
@@ -229,6 +230,7 @@ export async function handleChatHistoryRequest({
           responseHistoryBytes,
           effectiveMaxChars,
           toolResultMaxChars,
+          ...(textOnly ? { textOnly: true } : {}),
           offset,
           messageId,
           ...(pageCursor ? { pageCursor } : {}),
@@ -554,8 +556,10 @@ export async function handleChatHistoryRequest({
       if (inFlightRun === "run-changed" || !hasCompatibleQueue(sessionInfo)) {
         return "run-changed" as const;
       }
+      // FORK: text-only back-scroll pages never carry the live run tail.
+      const omitInFlightRun = textOnly === true && pageCursor?.direction === "older";
       const boundedInFlightRun = boundInFlightRunSnapshotForChatHistory({
-        snapshot: inFlightRun,
+        snapshot: omitInFlightRun ? undefined : inFlightRun,
         messages,
         messagesBytes,
         encodeSnapshot: encodeResponse,

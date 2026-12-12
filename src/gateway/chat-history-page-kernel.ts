@@ -16,6 +16,7 @@ import {
 } from "./chat-display-projection.history.js";
 import { attachChatHistoryReplyMessages } from "./chat-history-reply-messages.js";
 import { isChatHistoryResponsePageByteLimited } from "./chat-history-response-page.js";
+import { projectChatHistoryTextOnly } from "./chat-history-text-only.js";
 import type { CurrentUserProfileDisplayResolver } from "./current-user-profile-display.js";
 import {
   dropChatHistoryOverreadContextMessage,
@@ -88,8 +89,16 @@ export async function readChatHistoryPageKernel(
     sessionKey: canonicalKey,
     storePath,
   };
+  const textOnly = params.textOnly === true;
+  // FORK: textOnly filters display rows only; anchors and cursors still walk raw transcript ids.
   const attachReplyMessages = (messages: unknown[]) =>
-    attachChatHistoryReplyMessages(augmentChatHistoryWithCanvasBlocks(messages), params, options);
+    attachChatHistoryReplyMessages(
+      augmentChatHistoryWithCanvasBlocks(
+        textOnly ? projectChatHistoryTextOnly(messages) : messages,
+      ),
+      params,
+      options,
+    );
   const readSequence = options.readMessageSequence ?? readChatHistoryMessageSeq;
   if (messageId) {
     const direction = pageCursor?.direction;
@@ -204,7 +213,7 @@ export async function readChatHistoryPageKernel(
     const oldestSeq = readSequence(cursorMessages[0]);
     return {
       messages: await attachReplyMessages(projected),
-      ...(projection.activity.length ? { activity: projection.activity } : {}),
+      ...(projection.activity.length && !textOnly ? { activity: projection.activity } : {}),
       ...(source
         ? {
             anchor: {
@@ -255,7 +264,7 @@ export async function readChatHistoryPageKernel(
       ? { deltaCursor: readPage.deltaCursor }
       : {}),
     messages: await attachReplyMessages(incrementalTail.projected),
-    ...(incrementalTail.projection.activity.length
+    ...(incrementalTail.projection.activity.length && !textOnly
       ? { activity: incrementalTail.projection.activity }
       : {}),
     ...(isOffsetPage ? { responseOffset: currentOffset } : {}),
