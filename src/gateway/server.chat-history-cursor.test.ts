@@ -620,6 +620,61 @@ describe("chat.history cursor catch-up", () => {
     expect(seen).toEqual(["u0", "a0", "u1", "a1", "u2", "a2", "u3", "a3", "u4", "a4", "u5", "a5"]);
   });
 
+  test("textOnly preserves assistant error rows whose content only held hidden thinking or tool parts", async () => {
+    const events: unknown[] = [];
+    let parent: string | null = null;
+    const push = (
+      id: string,
+      role: string,
+      content: unknown,
+      extra: Record<string, unknown> = {},
+    ) => {
+      const event = transcriptEvent(id, parent, role, content);
+      Object.assign(event.message, extra);
+      events.push(event);
+      parent = id;
+    };
+    push("u0", "user", "hello");
+    push("hiddenOnly", "assistant", [{ type: "thinking", thinking: "secret" }]);
+    push(
+      "errMsg",
+      "assistant",
+      [
+        { type: "thinking", thinking: "secret before error" },
+        { type: "toolCall", id: "c1", name: "exec", arguments: {} },
+      ],
+      { errorMessage: "LLM request failed: 500" },
+    );
+    push("errStop", "assistant", [{ type: "thinking", thinking: "secret stop" }], {
+      stopReason: "error",
+    });
+
+    const { context } = await createCursorSession(events);
+    const lean = await callChat<{ messages: unknown[] }>(context, "chat.history", {
+      limit: 10,
+      textOnly: true,
+    });
+    expect(lean.ok).toBe(true);
+    const serialized = JSON.stringify(lean.payload?.messages);
+    expect(serialized).not.toContain("secret");
+    expect(serialized).not.toContain("toolCall");
+    expect(lean.payload?.messages).toMatchObject([
+      { role: "user", __openclaw: { id: "u0" } },
+      {
+        role: "assistant",
+        content: [],
+        errorMessage: "LLM request failed: 500",
+        __openclaw: { id: "errMsg" },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "The agent run failed before producing a reply." }],
+        stopReason: "error",
+        __openclaw: { id: "errStop" },
+      },
+    ]);
+  });
+
   test("chat.startup returns startup projections with a delta", async () => {
     const { context, storePath } = await createCursorSession();
     context.readChatStartupProjection = async () => ({

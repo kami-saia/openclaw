@@ -12,6 +12,16 @@ const HIDDEN_PART_TYPES = new Set([
   "tool_result",
 ]);
 
+function hasRenderableError(record: Record<string, unknown>): boolean {
+  if (record.role !== "assistant") {
+    return false;
+  }
+  if (typeof record.errorMessage === "string" && record.errorMessage.trim().length > 0) {
+    return true;
+  }
+  return record.stopReason === "error";
+}
+
 function projectTextOnlyMessage(message: unknown): unknown {
   const record = asOptionalRecord(message);
   if (!record) {
@@ -30,8 +40,12 @@ function projectTextOnlyMessage(message: unknown): unknown {
   if (kept.length === content.length) {
     return message;
   }
-  // Rows made only of tool/thinking parts carry nothing a text renderer can show.
-  return kept.length === 0 ? undefined : { ...record, content: kept };
+  // Rows made only of tool/thinking parts carry nothing a text renderer can show,
+  // except persisted assistant error rows whose errorMessage/stopReason renders directly.
+  if (kept.length === 0) {
+    return hasRenderableError(record) ? { ...record, content: [] } : undefined;
+  }
+  return { ...record, content: kept };
 }
 
 /**
