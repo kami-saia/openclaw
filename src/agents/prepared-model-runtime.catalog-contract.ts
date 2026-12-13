@@ -65,7 +65,7 @@ export type PreparedModelRuntimeCatalogAccessParams = {
   isCurrent: () => boolean;
   retirementSignal: AbortSignal;
   inventoryOwner: Pick<PreparedModelRuntimeOwner, "catalogInventory" | "catalogAttempt"> &
-    Partial<Pick<PreparedModelRuntimeOwner, "provenance">>;
+    Partial<Pick<PreparedModelRuntimeOwner, "provenance" | "stagedCatalogPool">>;
   /** The agent's account inventory; a cold owner for another workspace starts from it. */
   seedInventory?: PreparedModelCatalogInventory;
 };
@@ -84,6 +84,7 @@ export type PreparedModelRuntimeCatalogAccess = Readonly<{
   withRefreshStatus: (catalog: ModelCatalogSnapshot) => ModelCatalogSnapshot;
   readFullModelCatalog: () => ModelCatalogSnapshot | undefined;
   readPendingScopedNativeRefresh?: () => readonly string[] | undefined;
+  readPendingInteractiveCatalogRefreshes?: () => readonly PreparedModelCatalogRefreshOptions[];
   recheckNativeLogin: (options?: { force?: boolean }) => void | Promise<void>;
   refreshExpiredModelCatalog: () => void;
   readPublishedModels: () => ReadonlyMap<string, readonly Model[]> | undefined;

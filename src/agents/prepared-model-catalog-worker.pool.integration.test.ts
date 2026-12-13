@@ -10,14 +10,25 @@ import {
 import { awaitGateBeforeSettlement, withinTest } from "../../test/helpers/promise.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { loadGatewayModelCatalogSnapshot } from "../gateway/server-model-catalog.js";
+import * as databaseProcessRole from "../infra/database-engine/admission-scope.js";
+import * as gatewayResourceProfile from "../infra/gateway-resource-profile.js";
+import {
+  captureRemoteModelCatalogStartupSnapshot,
+  prepareRemoteModelCatalogStartupSnapshot,
+} from "../model-catalog/remote-overlay.js";
+import { setRemoteModelCatalogOverlaySourcesForTest } from "../model-catalog/remote-overlay.test-support.js";
 import { getPluginMetadataSnapshotCache, retirePluginCache } from "../plugins/plugin-cache.js";
+import * as providerRuntime from "../plugins/provider-runtime.js";
 import { createDeferredCore } from "../shared/deferred.js";
 import { applySkillEnvOverridesFromSnapshot } from "../skills/runtime/env-overrides.js";
 import * as agentAuthDiscovery from "./agent-auth-discovery.js";
 import { saveAuthProfileStore } from "./auth-profiles/store-runtime.js";
 import { configFor } from "./model-auth.fixtures.test-support.js";
 import { PREPARED_MODEL_CATALOG_WORKER_TIMEOUT_MS } from "./model-catalog-timeouts.js";
-import { getPreparedModelCatalogWorkerPoolSnapshot } from "./prepared-model-catalog-worker.js";
+import {
+  GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS,
+  getPreparedModelCatalogWorkerPoolSnapshot,
+} from "./prepared-model-catalog-worker.js";
 import {
   writeFixturePlugin,
   PROVIDER_ID,
@@ -29,16 +40,21 @@ import {
   loadPreparedModelRuntimeAuth,
 } from "./prepared-model-runtime-auth.js";
 import {
+  acquireAgentRunPreparedModelRuntime,
   acquirePublishedPreparedModelRuntime,
+  acquireReadOnlyPreparedModelRuntime,
+  applyRemoteModelCatalogUpdate,
   getPreparedModelRuntimeSnapshot,
   refreshPreparedModelRuntimeSnapshots,
   registerPreparedModelRuntimePublicationListener,
 } from "./prepared-model-runtime.js";
 import {
   closePreparedModelRuntimeSnapshots,
+  hasCurrentPreparedModelCatalogReplacement,
   registerPreparedModelRuntimeClose,
 } from "./prepared-model-runtime.lifecycle.js";
-import { resolvePreparedModelRuntimeOwnerBySnapshot } from "./prepared-model-runtime.owner.js";
+import * as preparedModelRuntimeOwner from "./prepared-model-runtime.owner.js";
+const { resolvePreparedModelRuntimeOwnerBySnapshot } = preparedModelRuntimeOwner;
 import { createCatalogFleetFixture } from "./test-helpers/prepared-model-catalog-fleet-fixture.js";
 import {
   loadCompletedFullCatalog,
@@ -893,5 +909,528 @@ describe("Gateway catalog worker pool", () => {
       vi.useRealTimers();
       await work[Symbol.asyncDispose]();
     }
+  });
+
+  describe("lean gateway idle retirement", () => {
+    function stubGatewayProfile(profile: "lean" | "standard") {
+      vi.spyOn(databaseProcessRole, "getDatabaseProcessRole").mockReturnValue("gateway");
+      vi.spyOn(gatewayResourceProfile, "getResourceProfile").mockReturnValue(profile);
+    }
+
+    function refreshViaGatewayCatalog(
+      fixture: Fleet,
+      index = 0,
+      refreshFullCatalog: true | "wait" = "wait",
+    ) {
+      const agentId = fixture.agentIds[index]!;
+      return loadGatewayModelCatalogSnapshot({
+        agentId,
+        agentDir: fixture.entries[agentId]!.agentDir,
+        workspaceDir: fixture.entries[agentId]!.workspace,
+        getConfig: () => fixture.config,
+        readOnly: false,
+        refreshFullCatalog,
+        providerDiscoveryProviderIds: [PROVIDER_ID],
+      });
+    }
+
+    it("keeps the worker resident on standard gateways past the lean idle window", async () => {
+      stubGatewayProfile("standard");
+      const observed = observeWorkers();
+      const fixture = await createFleetFixture(observed.subscribe, false, {
+        publication: "individual",
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await loadCompletedFullCatalog(fixture.snapshots[0]!);
+        expectPool({ workers: 1, activeTasks: 0, pendingTasks: 0 });
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS + 5_000);
+        expectPool({ workers: 1, activeTasks: 0, pendingTasks: 0 });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("retires the idle lean worker after 60s and hands off v1->v2 cleanly without RPC error", async () => {
+      stubGatewayProfile("lean");
+      const observed = observeWorkers();
+      const fixture = await createFleetFixture(observed.subscribe, false, {
+        publication: "individual",
+      });
+      const [agentA, agentB, agentC] = fixture.snapshots;
+      const { workerFailures } = getPreparedModelCatalogWorkerPoolSnapshot();
+      const warnings = workerFailureWarnings().length;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        // Warm A and C on v1; leave B genuinely never-attached to the worker.
+        const catalogA = await loadCompletedFullCatalog(agentA!);
+        const catalogC = await loadCompletedFullCatalog(agentC!);
+        expectGeneration(catalogA, "v1");
+        expectGeneration(catalogC, "v1");
+        expect(observed.spawned).toHaveLength(1);
+        const exited = new Promise<void>((resolve) => {
+          observed.spawned[0]!.once("exit", () => resolve());
+        });
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS - 1);
+        expectPool({ workers: 1 });
+        await vi.advanceTimersByTimeAsync(1);
+        vi.useRealTimers();
+        await exited;
+        expectPool({ workers: 0, workerFailures });
+        expect(workerFailureWarnings().slice(warnings)).toEqual([]);
+        // Published snapshots stay current and passive reads do not spawn a worker.
+        expect(agentA!.isCurrent()).toBe(true);
+        expect(agentB!.isCurrent()).toBe(true);
+        expect(agentC!.isCurrent()).toBe(true);
+        expect(agentA!.readFullModelCatalog!()).toBe(catalogA);
+        expect(agentC!.readFullModelCatalog!()).toBe(catalogC);
+        expect(observed.spawned).toHaveLength(1);
+
+        // Edit plugin v1 -> v2 on disk, then race B's first request with A's writable refresh.
+        writeFixturePlugin({ root: fixture.root, spinMs: 0, pluginVersion: "v2" });
+        const bRequest = loadAuth(agentB!);
+        const aRefresh = refreshViaGatewayCatalog(fixture, 0, "wait");
+        await expect(bRequest).rejects.toThrow(/superseded/i);
+        const refreshedA = await aRefresh;
+        expect(refreshedA).toBeDefined();
+        expectGeneration(refreshedA!, "v2");
+        expect(
+          getPreparedModelFullCatalogAuth(currentRuntime(fixture, 0).readFullModelCatalog!()!),
+        ).toBeDefined();
+        expect(fixture.snapshots.every((snapshot) => !snapshot.isCurrent())).toBe(true);
+        expect(observed.spawned).toHaveLength(2);
+        expect(observed.peakWorkers).toBe(1);
+        expectPool({ workerFailures });
+        expect(workerFailureWarnings().slice(warnings)).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("preserves an unchanged warm sibling's dynamic row and paired auth across idle wake", async () => {
+      stubGatewayProfile("lean");
+      const observed = observeWorkers();
+      const fixture = await createFleetFixture(observed.subscribe, true, {
+        publication: "individual",
+      });
+      const [agentA, , agentC] = fixture.snapshots;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await loadCompletedFullCatalog(agentA!);
+        const catalogC = await loadCompletedFullCatalog(agentC!);
+        const authC = getPreparedModelFullCatalogAuth(catalogC)!;
+        expectGeneration(catalogC, "v1");
+        const exited = new Promise<void>((resolve) => {
+          observed.spawned[0]!.once("exit", () => resolve());
+        });
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS);
+        vi.useRealTimers();
+        await exited;
+        expectPool({ workers: 0 });
+
+        // Wake via A without changing plugin source; C's replacement must retain warm inventory.
+        const refreshedA = await refreshViaGatewayCatalog(fixture, 0, "wait");
+        expectGeneration(refreshedA!, "v1");
+        const replacementC = currentRuntime(fixture, 2);
+        expect(replacementC).not.toBe(agentC);
+        const retainedC = replacementC.readFullModelCatalog!();
+        expect(retainedC).toBeDefined();
+        expectGeneration(retainedC!, "v1");
+        expect(getPreparedModelFullCatalogAuth(retainedC!)?.authStore.profiles).toEqual(
+          authC.authStore.profiles,
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not retire while a never-attached borrower is held in parent auth capture", async ({
+      signal,
+    }) => {
+      stubGatewayProfile("lean");
+      const observed = observeWorkers();
+      const fixture = await createFleetFixture(observed.subscribe, false, {
+        publication: "individual",
+      });
+      const [agentA, agentB] = fixture.snapshots;
+      const captureEntered = createDeferredCore();
+      const captureRelease = createDeferredCore();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await loadCompletedFullCatalog(agentA!);
+        expect(observed.spawned).toHaveLength(1);
+        const realCapture = providerRuntime.captureProviderSyntheticAuthFacts;
+        vi.spyOn(providerRuntime, "captureProviderSyntheticAuthFacts").mockImplementationOnce(
+          async (params) => {
+            captureEntered.resolve();
+            await captureRelease.promise;
+            return realCapture(params);
+          },
+        );
+        const bPending = loadAuth(agentB!);
+        await withinTest(captureEntered.promise, signal);
+        expectPool({ workers: 1, activeTasks: 0, pendingTasks: 0 });
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS + 5_000);
+        expectPool({ workers: 1 });
+        captureRelease.resolve();
+        await expect(bPending).resolves.toMatchObject({ authStore: { version: 1 } });
+        expect(observed.spawned).toHaveLength(1);
+        // Retires only after a fresh full idle window.
+        const exited = new Promise<void>((resolve) => {
+          observed.spawned[0]!.once("exit", () => resolve());
+        });
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS - 1);
+        expectPool({ workers: 1 });
+        await vi.advanceTimersByTimeAsync(1);
+        vi.useRealTimers();
+        await exited;
+        expectPool({ workers: 0 });
+      } finally {
+        captureRelease.resolve();
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps genuine idle crash recovery intact when a worker crashes immediately before expiry", async () => {
+      stubGatewayProfile("lean");
+      const observed = observeWorkers();
+      const fixture = await createFleetFixture(observed.subscribe, false, {
+        publication: "individual",
+      });
+      const { workerFailures } = getPreparedModelCatalogWorkerPoolSnapshot();
+      const warnings = workerFailureWarnings().length;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await loadCompletedFullCatalog(fixture.snapshots[0]!);
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS - 10);
+        const exited = new Promise<void>((resolve) => {
+          observed.spawned[0]!.once("exit", () => resolve());
+        });
+        vi.useRealTimers();
+        await observed.spawned[0]!.terminate();
+        await exited;
+        expectPool({ workers: 0, workerFailures: workerFailures + 1 });
+        expect(workerFailureWarnings().slice(warnings)).toHaveLength(1);
+        // Next demand runs normal crash recovery.
+        await expect(loadAuth(fixture.snapshots[0]!, [])).rejects.toThrow();
+        expect(fixture.snapshots.every((snapshot) => !snapshot.isCurrent())).toBe(true);
+        expectPool({ workerFailures: workerFailures + 1 });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("retains the generation fence if idle-wake candidate build fails and recovers after fault clears", async () => {
+      stubGatewayProfile("lean");
+      const observed = observeWorkers();
+      const fixture = await createFleetFixture(observed.subscribe, false, {
+        publication: "individual",
+      });
+      const [agentA, agentB] = fixture.snapshots;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await loadCompletedFullCatalog(agentA!);
+        const exited = new Promise<void>((resolve) => {
+          observed.spawned[0]!.once("exit", () => resolve());
+        });
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS);
+        vi.useRealTimers();
+        await exited;
+        expectPool({ workers: 0 });
+
+        const buildFault = new Error("synthetic idle wake build failure");
+        const spy = vi
+          .spyOn(preparedModelRuntimeOwner, "publishPreparedModelRuntimeOwnerBatch")
+          .mockRejectedValueOnce(buildFault)
+          .mockRejectedValueOnce(buildFault);
+        try {
+          await expect(loadAuth(agentA!)).rejects.toThrow("synthetic idle wake build failure");
+          // B was never in borrowers; retired owner must still fence B's first request.
+          await expect(loadAuth(agentB!)).rejects.toThrow("synthetic idle wake build failure");
+          expect(observed.spawned).toHaveLength(1);
+          expect(agentA!.isCurrent()).toBe(true);
+          expect(agentB!.isCurrent()).toBe(true);
+        } finally {
+          spy.mockRestore();
+        }
+
+        // After fault clears, wake commits cleanly and spawns replacement worker.
+        const refreshedA = await refreshViaGatewayCatalog(fixture, 0, "wait");
+        expectGeneration(refreshedA!, "v1");
+        expect(observed.spawned).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps isolated read-only and distinct writable run leases independent across idle wake", async () => {
+      stubGatewayProfile("lean");
+      const observed = observeWorkers();
+      const fixture = await createFleetFixture(observed.subscribe, false, {
+        publication: "individual",
+      });
+      const [agentA] = fixture.snapshots;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await loadCompletedFullCatalog(agentA!);
+        const exited = new Promise<void>((resolve) => {
+          observed.spawned[0]!.once("exit", () => resolve());
+        });
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS);
+        vi.useRealTimers();
+        await exited;
+        expectPool({ workers: 0 });
+
+        const altWorkspace = makeTempDir("openclaw-alt-run-ws-");
+        const readOnlyLease = await acquireReadOnlyPreparedModelRuntime(
+          {
+            config: fixture.config,
+            agentId: fixture.agentIds[0]!,
+            agentDir: fixture.entries[fixture.agentIds[0]!]!.agentDir,
+            workspaceDir: altWorkspace,
+            allowGatewaySubagentBinding: true,
+          },
+          { catalogMode: "static" },
+        );
+        const dynamicLease = await acquireAgentRunPreparedModelRuntime(
+          {
+            config: fixture.config,
+            agentId: fixture.agentIds[0]!,
+            agentDir: fixture.entries[fixture.agentIds[0]!]!.agentDir,
+            workspaceDir: altWorkspace,
+            preserveWorkspaceDirOnRefresh: true,
+            allowGatewaySubagentBinding: true,
+          },
+          { catalogMode: "static" },
+        );
+        try {
+          await refreshViaGatewayCatalog(fixture, 0, "wait");
+          expect(readOnlyLease.snapshot.isCurrent()).toBe(true);
+          expect(dynamicLease.snapshot.isCurrent()).toBe(true);
+          const roCatalog = await loadCompletedFullCatalog(readOnlyLease.snapshot, {
+            refresh: true,
+          });
+          const dynCatalog = await loadCompletedFullCatalog(dynamicLease.snapshot, {
+            refresh: true,
+          });
+          expectGeneration(roCatalog, "v1");
+          expectGeneration(dynCatalog, "v1");
+        } finally {
+          await readOnlyLease[Symbol.asyncDispose]();
+          await dynamicLease[Symbol.asyncDispose]();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("records no idle replacement edge and releases the wake barrier when an external reload supersedes wake", async ({
+      signal,
+    }) => {
+      stubGatewayProfile("lean");
+      const observed = observeWorkers();
+      const fixture = await createFleetFixture(observed.subscribe, false, {
+        publication: "individual",
+      });
+      const [agentA] = fixture.snapshots;
+      const buildEntered = createDeferredCore();
+      const buildRelease = createDeferredCore();
+      try {
+        await loadCompletedFullCatalog(agentA!);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await loadAuth(agentA!);
+        const exited = new Promise<void>((resolve) => {
+          observed.spawned[0]!.once("exit", () => resolve());
+        });
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS);
+        vi.useRealTimers();
+        await exited;
+        expectPool({ workers: 0 });
+
+        const realBatch = preparedModelRuntimeOwner.publishPreparedModelRuntimeOwnerBatch;
+        vi.spyOn(
+          preparedModelRuntimeOwner,
+          "publishPreparedModelRuntimeOwnerBatch",
+        ).mockImplementationOnce(async (...args) => {
+          buildEntered.resolve();
+          await buildRelease.promise;
+          return realBatch(...args);
+        });
+        const staleWake = loadAuth(agentA!);
+        await withinTest(buildEntered.promise, signal);
+        const updatedConfig: OpenClawConfig = {
+          ...fixture.config,
+          agents: {
+            ...fixture.config.agents,
+            defaults: {
+              ...fixture.config.agents?.defaults,
+              model: { primary: `${PROVIDER_ID}/plugin-generation-v1` },
+            },
+          },
+        };
+        await refreshFleet(fixture, undefined, updatedConfig);
+        const externalReplacement = getPreparedModelRuntimeSnapshot({
+          agentId: fixture.agentIds[0]!,
+          agentDir: fixture.entries[fixture.agentIds[0]!]!.agentDir,
+          config: updatedConfig,
+        })!;
+        expect(externalReplacement).not.toBe(agentA);
+        buildRelease.resolve();
+        await expect(staleWake).rejects.toThrow(/stale|superseded/i);
+        expect(hasCurrentPreparedModelCatalogReplacement(agentA!, externalReplacement)).toBe(false);
+        // Wake barrier is released and the external replacement can cleanly spawn a worker.
+        const catalog = await loadCompletedFullCatalog(externalReplacement, { refresh: true });
+        expectGeneration(catalog, "v1");
+      } finally {
+        buildRelease.resolve();
+        vi.useRealTimers();
+      }
+    });
+
+    it("completes remote catalog adoption as first caller after lean idle retirement without self-invalidation", async () => {
+      stubGatewayProfile("lean");
+      const sourceUrl = "https://catalog.openclaw.ai/models/v2/catalog.json";
+      const makeBundle = (generatedAt: number) => ({
+        source_url: sourceUrl,
+        bundle_json: JSON.stringify({
+          schemaVersion: 1,
+          sourceCommit: "fixture",
+          generatedAt,
+          providers: {
+            "remote-fixture": {
+              models: [{ id: `remote-model-${generatedAt}`, name: `Remote ${generatedAt}` }],
+            },
+          },
+        }),
+      });
+      const stored = vi.fn(() => makeBundle(200));
+      setRemoteModelCatalogOverlaySourcesForTest({
+        bundledGeneratedAt: () => 100,
+        readStoredCatalog: stored,
+      });
+      await prepareRemoteModelCatalogStartupSnapshot();
+      try {
+        const observed = observeWorkers();
+        const fixture = await createFleetFixture(observed.subscribe, false, {
+          publication: "individual",
+        });
+        const [agentA] = fixture.snapshots;
+        await loadCompletedFullCatalog(agentA!);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await loadAuth(agentA!);
+        const exited = new Promise<void>((resolve) => {
+          observed.spawned[0]!.once("exit", () => resolve());
+        });
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS);
+        vi.useRealTimers();
+        await exited;
+        expectPool({ workers: 0 });
+        expect(captureRemoteModelCatalogStartupSnapshot()?.generatedAt).toBe(200);
+
+        // Advance remote revision and make applyRemoteModelCatalogUpdate the first caller needing discovery.
+        stored.mockReturnValue(makeBundle(300));
+        const outcome = await applyRemoteModelCatalogUpdate(() => fixture.config);
+        expect(outcome).toBe("published");
+        expect(captureRemoteModelCatalogStartupSnapshot()?.generatedAt).toBe(300);
+        const adoptedA = currentRuntime(fixture, 0);
+        expect(adoptedA).not.toBe(agentA);
+        expect(adoptedA.isCurrent()).toBe(true);
+        expect(agentA!.isCurrent()).toBe(false);
+        // Staged remote pool is closed after commit; 0 idle workers remain.
+        expectPool({ workers: 0 });
+        // Edit plugin v1 -> v2 AFTER adoption commits and BEFORE the next refresh.
+        // The committed successor must be explicitly superseded before v2 runs.
+        writeFixturePlugin({ root: fixture.root, spinMs: 0, pluginVersion: "v2" });
+        const refreshed = await refreshViaGatewayCatalog(fixture, 0, "wait");
+        expect(adoptedA.isCurrent()).toBe(false);
+        expectGeneration(refreshed!, "v2");
+      } finally {
+        setRemoteModelCatalogOverlaySourcesForTest(undefined);
+        vi.useRealTimers();
+      }
+    });
+
+    it("returns retained rows past the 5s foreground deadline during held wake and replays disjoint P and Q", async ({
+      signal,
+    }) => {
+      stubGatewayProfile("lean");
+      const observed = observeWorkers();
+      const fixture = await createFleetFixture(observed.subscribe, true, {
+        publication: "individual",
+      });
+      const [agentA] = fixture.snapshots;
+      const buildEntered = createDeferredCore();
+      const buildRelease = createDeferredCore();
+      try {
+        const initialA = await loadCompletedFullCatalog(agentA!);
+        expectGeneration(initialA, "v1");
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await loadAuth(agentA!);
+        const exited = new Promise<void>((resolve) => {
+          observed.spawned[0]!.once("exit", () => resolve());
+        });
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS);
+        vi.useRealTimers();
+        await exited;
+        expectPool({ workers: 0 });
+
+        writeFixturePlugin({ root: fixture.root, spinMs: 0, pluginVersion: "v2" });
+        const realBatch = preparedModelRuntimeOwner.publishPreparedModelRuntimeOwnerBatch;
+        vi.spyOn(
+          preparedModelRuntimeOwner,
+          "publishPreparedModelRuntimeOwnerBatch",
+        ).mockImplementationOnce(async (...args) => {
+          buildEntered.resolve();
+          await buildRelease.promise;
+          return realBatch(...args);
+        });
+
+        const captureSpy = vi.spyOn(providerRuntime, "captureProviderSyntheticAuthFacts");
+        let preReleaseCallCount = 0;
+        // Issue two disjoint interactive refreshes (P and Q) on the same agent while wake is held >5s.
+        const reqP = refreshViaGatewayCatalog(fixture, 0, true);
+        await withinTest(buildEntered.promise, signal);
+        const reqQ = loadGatewayModelCatalogSnapshot({
+          agentId: fixture.agentIds[0]!,
+          agentDir: fixture.entries[fixture.agentIds[0]!]!.agentDir,
+          workspaceDir: fixture.entries[fixture.agentIds[0]!]!.workspace,
+          getConfig: () => fixture.config,
+          readOnly: false,
+          refreshFullCatalog: true,
+          providerDiscoveryProviderIds: ["other-disjoint-provider"],
+        });
+        // Both foreground requests must settle with retained rows BEFORE releasing the hold.
+        const [fgP, fgQ] = await withinTest(Promise.all([reqP, reqQ]), signal);
+        expect(fgP).toBeDefined();
+        expect(fgQ).toBeDefined();
+        expectGeneration(fgP!, "v1");
+        expectGeneration(fgQ!, "v1");
+
+        // Release hold; replacement commits and replays BOTH P and disjoint Q without a second click.
+        preReleaseCallCount = captureSpy.mock.calls.length;
+        buildRelease.resolve();
+        await vi.waitFor(
+          () => {
+            const nextA = currentRuntime(fixture, 0);
+            expect(nextA).not.toBe(agentA);
+            const published = nextA.readFullModelCatalog!();
+            expect(published).toBeDefined();
+            expectGeneration(published!, "v2");
+            expect(getPreparedModelFullCatalogAuth(published!)).toBeDefined();
+            const postWakeScopes = captureSpy.mock.calls
+              .slice(preReleaseCallCount)
+              .map(([callParams]) => callParams.providerRefs);
+            expect(postWakeScopes.some((refs) => refs.includes(PROVIDER_ID))).toBe(true);
+            expect(postWakeScopes.some((refs) => refs.includes("other-disjoint-provider"))).toBe(
+              true,
+            );
+          },
+          { timeout: 15_000 },
+        );
+      } finally {
+        buildRelease.resolve();
+        vi.useRealTimers();
+      }
+    });
   });
 });

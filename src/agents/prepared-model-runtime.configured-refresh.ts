@@ -12,6 +12,10 @@ import {
   type RemoteCatalogPublicationResult,
 } from "../model-catalog/remote-overlay.js";
 import { prepareSharedAuthStoreOwnership } from "./auth-profiles/path-resolve.async.js";
+import {
+  createStagedRemoteCatalogPool,
+  isGatewayCatalogPoolIdleRetired,
+} from "./prepared-model-catalog-worker.js";
 import { PreparedModelRuntimePublicationSupersededError } from "./prepared-model-runtime.errors.js";
 import {
   recordPreparedModelCatalogReplacement,
@@ -57,10 +61,16 @@ export type PreparedModelRuntimeCatalogPublicationHost = {
 };
 
 /** Binds the prepared runtime's publication host to the catalog adoption operations. */
+export type IdleCatalogWorkerReplacementResult =
+  | { status: "committed"; replay: () => void }
+  | { status: "external-superseded" }
+  | { status: "skipped" };
+
 export function createRemoteCatalogPublication(host: PreparedModelRuntimeCatalogPublicationHost) {
   return {
     applyRemoteModelCatalogUpdate: applyRemoteModelCatalogUpdateNow.bind(null, host),
     advancePreparedModelRuntimeConfig: advancePreparedModelRuntimeConfigNow.bind(null, host),
+    republishIdleCatalogWorker: republishIdleCatalogWorkerNow.bind(null, host),
   };
 }
 
@@ -274,8 +284,12 @@ async function publishPreparedModelRuntimeCatalogReplacement(
     signal,
     host.onPluginGenerationRetired,
   );
+  const stagedPool = isGatewayCatalogPoolIdleRetired()
+    ? createStagedRemoteCatalogPool(claims[0]!.input.env ?? process.env)
+    : undefined;
   const candidates = claims.map(({ input, generation }) => {
     const candidate = prepareModelRuntimeOwner(input, "configured", "static");
+    candidate.stagedCatalogPool = stagedPool;
     candidate.generation = generation;
     candidate.onPluginGenerationRetired = publication.onPluginGenerationRetired.bind(
       undefined,
@@ -373,6 +387,7 @@ async function publishPreparedModelRuntimeCatalogReplacement(
       }
       commitDispatch();
       for (const owner of candidates) {
+        owner.stagedCatalogPool = undefined;
         host.owners.set(ownerKey(owner.input), owner);
       }
       publication.state.committed = true;
@@ -407,6 +422,7 @@ async function publishPreparedModelRuntimeCatalogReplacement(
     return true;
   } finally {
     signal.removeEventListener("abort", retireCandidates);
+    await stagedPool?.close().catch(() => undefined);
     if (!publication.state.committed) {
       retireCandidates();
       await Promise.all(
@@ -419,4 +435,188 @@ async function publishPreparedModelRuntimeCatalogReplacement(
       );
     }
   }
+}
+
+/** Staged, claim-checked static fleet replacement for waking an idle-retired catalog worker. */
+function republishIdleCatalogWorkerNow(
+  host: PreparedModelRuntimeCatalogPublicationHost,
+): Promise<IdleCatalogWorkerReplacementResult> {
+  return runOutsideRemoteModelCatalogSnapshot(
+    async (): Promise<IdleCatalogWorkerReplacementResult> => {
+      const assertLifetime = host.captureLifetime();
+      const acceptedRemote = captureRemoteModelCatalogStartupSnapshot();
+      const pendingReplacement = host.getPendingReplacement();
+      if (pendingReplacement) {
+        await pendingReplacement;
+        assertLifetime();
+      }
+      const claims = [...host.owners.values()]
+        .filter((owner) => owner.provenance === "configured")
+        .map((owner) => ({
+          owner,
+          generation: owner.generation,
+          snapshot: owner.snapshot,
+          input: owner.input,
+        }));
+      const isClaimSuperseded = (claim: (typeof claims)[number]) =>
+        !claim.snapshot?.isCurrent() ||
+        host.owners.get(ownerKey(claim.input)) !== claim.owner ||
+        claim.owner.generation !== claim.generation ||
+        claim.owner.snapshot !== claim.snapshot;
+      if (!claims.length) {
+        return { status: "external-superseded" };
+      }
+      if (
+        claims.some(
+          ({ owner }) => !owner.snapshot || owner.needsRefresh || owner.pending !== undefined,
+        )
+      ) {
+        return { status: "skipped" };
+      }
+      const signal = host.getCancellationSignal();
+      signal.throwIfAborted();
+      const buildTimeoutMs = host.getBuildTimeoutMs();
+      const inventories = collectPreparedModelRuntimeInventories(host.owners.values());
+      const publication = createCatalogReplacementCallbacks(
+        host.owners,
+        signal,
+        host.onPluginGenerationRetired,
+      );
+      const candidates = claims.map(({ input, generation }) => {
+        const candidate = prepareModelRuntimeOwner(input, "configured", "static");
+        candidate.generation = generation;
+        candidate.onPluginGenerationRetired = publication.onPluginGenerationRetired.bind(
+          undefined,
+          candidate,
+        );
+        candidate.catalogInventory = inventories.get(
+          ownerKey({ ...input, runtimePluginSelections: undefined }),
+        );
+        return candidate;
+      });
+      const retireCandidates = () => {
+        for (const owner of candidates) {
+          owner.generation += 1;
+          retirePreparedModelRuntimeGeneration(owner);
+        }
+      };
+      signal.addEventListener("abort", retireCandidates, { once: true });
+      const replayTasks: Array<() => void> = [];
+      try {
+        try {
+          await publishPreparedModelRuntimeOwnerBatch({
+            ownersToPublish: candidates,
+            owners: publication.staged,
+            agentBuildCompletions: host.agentBuildCompletions,
+            buildTimeoutMs,
+            registerEntriesAfterBuildStart: true,
+            acquisitionSignal: signal,
+            isPublicationCurrent: publication.isPublicationCurrent,
+            isOwnerRegistered: publication.isOwnerRegistered,
+          });
+        } catch (error) {
+          if (claims.every(isClaimSuperseded)) {
+            return { status: "external-superseded" };
+          }
+          throw error;
+        }
+        let externallySuperseded = false;
+        await host.publicationQueue.enqueue(async () => {
+          if (claims.every(isClaimSuperseded)) {
+            externallySuperseded = true;
+            return;
+          }
+          signal.throwIfAborted();
+          const currentRemote = captureRemoteModelCatalogStartupSnapshot();
+          if (
+            currentRemote?.sourceUrl !== acceptedRemote?.sourceUrl ||
+            currentRemote?.revision !== acceptedRemote?.revision
+          ) {
+            throw new PreparedModelRuntimePublicationSupersededError(
+              "Remote model catalog revision changed before idle worker wake committed",
+            );
+          }
+          if (
+            claims.some(
+              (claim) =>
+                isClaimSuperseded(claim) ||
+                claim.owner.needsRefresh ||
+                claim.owner.pending !== undefined,
+            ) ||
+            candidates.some((owner) => owner.needsRefresh || !owner.pluginGeneration)
+          ) {
+            throw new PreparedModelRuntimePublicationSupersededError(
+              "A catalog owner changed before idle worker wake committed",
+            );
+          }
+          for (const [index, candidate] of candidates.entries()) {
+            advancePreparedModelRuntimeOwnerConfig(candidate, claims[index]!.owner.input.config);
+          }
+          const commitDispatch = host.replyDispatchPublication.stage(candidates);
+          commitDispatch();
+          for (const owner of candidates) {
+            host.owners.set(ownerKey(owner.input), owner);
+          }
+          publication.state.committed = true;
+          signal.removeEventListener("abort", retireCandidates);
+          // Independent read-only and dynamic run leases keep their own pools and stay untouched.
+          for (const [index, { owner }] of claims.entries()) {
+            const previousSnapshot = owner.snapshot!;
+            const replacement = candidates[index]!.snapshot!;
+            const interactiveDemands =
+              previousSnapshot.readPendingInteractiveCatalogRefreshes?.() ?? [];
+            const scopedNativeProviders = previousSnapshot.readPendingScopedNativeRefresh?.();
+            recordPreparedModelCatalogReplacement(previousSnapshot, replacement);
+            owner.generation += 1;
+            retirePreparedModelRuntimeGeneration(owner);
+            releasePreparedPluginPublication(owner);
+            if (interactiveDemands.length || scopedNativeProviders?.length) {
+              replayTasks.push(() => {
+                for (const demand of interactiveDemands) {
+                  void replacement.loadFullModelCatalog?.(demand).catch(() => undefined);
+                }
+                if (
+                  scopedNativeProviders?.length &&
+                  !interactiveDemands.some((demand) => demand.requireNativeProviderOwnership)
+                ) {
+                  void replacement
+                    .loadFullModelCatalog?.({
+                      providerIds: scopedNativeProviders,
+                      refresh: true,
+                      requireNativeProviderOwnership: true,
+                    })
+                    .catch(() => undefined);
+                }
+              });
+            }
+          }
+          publication.staged.clear();
+        });
+        if (externallySuperseded) {
+          return { status: "external-superseded" };
+        }
+        return {
+          status: "committed",
+          replay: () => {
+            for (const run of replayTasks) {
+              run();
+            }
+          },
+        };
+      } finally {
+        signal.removeEventListener("abort", retireCandidates);
+        if (!publication.state.committed) {
+          retireCandidates();
+          await Promise.all(
+            candidates.map(async (owner) => {
+              releasePreparedPluginPublication(owner);
+              if (owner.pluginGeneration) {
+                await discardPreparedPluginGeneration(owner.pluginGeneration);
+              }
+            }),
+          );
+        }
+      }
+    },
+  );
 }

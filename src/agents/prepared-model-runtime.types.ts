@@ -105,6 +105,8 @@ export type PreparedModelRuntimeSnapshot = Omit<PublishedModelCatalogOwnerCandid
     readFullModelCatalog?: () => ModelCatalogSnapshot | undefined;
     /** Explicit provider-scoped native discovery still running on this catalog owner. */
     readPendingScopedNativeRefresh?: () => readonly string[] | undefined;
+    /** Explicit interactive refresh demands (active and queued) still pending on this owner. */
+    readPendingInteractiveCatalogRefreshes?: () => readonly PreparedModelCatalogRefreshOptions[];
     /** Admission facts travel with run projections; never reread live inventory for a started turn. */
     capturedModelCatalog?: Readonly<{
       admitted: ModelCatalogSnapshot;
@@ -307,6 +309,8 @@ export type PreparedModelRuntimeOwner = {
   environmentFingerprint: string;
   catalogMode: PreparedModelRuntimeCatalogMode;
   provenance: "configured" | "standalone" | "explicit" | "run" | "ephemeral";
+  /** Transaction-owned worker pool shared by staged remote-adoption candidates when main pool is idle-retired. */
+  stagedCatalogPool?: object;
   generation: number;
   generationRetirement?: AbortController;
   /** First-build auth events need replay only once this owner has begun reading credentials. */

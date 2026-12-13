@@ -135,6 +135,7 @@ export function createPersistentModelCatalogAccess(
   };
   let pending: PendingCatalogAcquisition | undefined;
   let nativePending: Promise<ModelCatalogSnapshot> | undefined;
+  const outstandingInteractiveRefreshes = new Set<PreparedModelCatalogRefreshOptions>();
   const assertCurrent = () =>
     assertPreparedModelRuntimeInputCurrent(params.agentFacts.input, params.isCurrent);
   const worker = withRemoteModelCatalogSnapshot(params.pluginGeneration.remoteCatalog, () =>
@@ -148,6 +149,8 @@ export function createPersistentModelCatalogAccess(
       preferBuiltPluginArtifacts: params.pluginGeneration.preferBuiltPluginArtifacts,
       isCurrent: params.isCurrent,
       retirementSignal: params.retirementSignal,
+      provenance: params.inventoryOwner.provenance,
+      getStagedPool: () => params.inventoryOwner.stagedCatalogPool,
     }),
   );
   const staticCatalog = project({ catalog: params.catalogFacts.modelCatalog });
@@ -726,6 +729,7 @@ export function createPersistentModelCatalogAccess(
     },
     readPendingScopedNativeRefresh: () =>
       pendingNativeRefresh(pending, params.pluginGeneration.pluginRegistry, normalizeProvider),
+    readPendingInteractiveCatalogRefreshes: () => [...outstandingInteractiveRefreshes],
     refreshExpiredModelCatalog,
     recheckNativeLogin,
     readPublishedModels: () => {
@@ -734,11 +738,33 @@ export function createPersistentModelCatalogAccess(
     },
     loadNativeModelCatalog,
     // Standalone commands cannot publish background discovery after their process exits.
-    loadFullModelCatalog: (options) =>
-      retry.waitForDiscovery(
-        acquireCatalog(options),
+    loadFullModelCatalog: (options) => {
+      const tracked =
+        options?.refresh === true && !options.changedOnly
+          ? ({
+              ...(options.providerIds ? { providerIds: [...options.providerIds] } : {}),
+              refresh: true,
+              ...(options.includeNative !== undefined
+                ? { includeNative: options.includeNative }
+                : {}),
+              ...(options.requireNativeProviderOwnership
+                ? { requireNativeProviderOwnership: true }
+                : {}),
+            } satisfies PreparedModelCatalogRefreshOptions)
+          : undefined;
+      if (tracked) {
+        outstandingInteractiveRefreshes.add(tracked);
+      }
+      const acquisition = acquireCatalog(options).finally(() => {
+        if (tracked) {
+          outstandingInteractiveRefreshes.delete(tracked);
+        }
+      });
+      return retry.waitForDiscovery(
+        acquisition,
         () => published.catalog ?? staticCatalog,
         options?.refresh && (options.wait || params.inventoryOwner.provenance === "standalone"),
-      ),
+      );
+    },
   };
 }

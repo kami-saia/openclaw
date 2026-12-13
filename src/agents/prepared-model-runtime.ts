@@ -514,8 +514,11 @@ const remoteCatalogPublication = configuredRefresh.createRemoteCatalogPublicatio
     (modelRuntimeDrain.pending ?? pendingModelRuntimeReplacement)?.promise,
   onPluginGenerationRetired: modelRuntimeRecovery.recoverPlugin,
 });
-export const { applyRemoteModelCatalogUpdate, advancePreparedModelRuntimeConfig } =
-  remoteCatalogPublication;
+export const {
+  applyRemoteModelCatalogUpdate,
+  advancePreparedModelRuntimeConfig,
+  republishIdleCatalogWorker: republishPreparedModelRuntimeCatalogAfterIdle,
+} = remoteCatalogPublication;
 
 /** Serializes config/plugin publications so only the latest completed refresh retires owners. */
 export function refreshPreparedModelRuntimeSnapshots(

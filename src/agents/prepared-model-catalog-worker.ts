@@ -3,8 +3,10 @@ import {
   serializeConfigResolutionFacts,
 } from "../config/resolution-facts.js";
 import { projectConfigOntoRuntimeSourceSnapshot } from "../config/runtime-source-projection.js";
+import { getDatabaseProcessRole } from "../infra/database-engine/admission-scope.js";
 import { materializeErrorStack } from "../infra/error-graph-internal.js";
 import { formatErrorMessage } from "../infra/errors.js";
+import { getResourceProfile } from "../infra/gateway-resource-profile.js";
 import { WorkerTaskError } from "../infra/worker-task-pool.js";
 import type { Model } from "../llm/types.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
@@ -30,6 +32,7 @@ import type { PreparedSyntheticAuthFacts } from "../plugins/provider-synthetic-a
 import type { PluginRegistry } from "../plugins/registry-types.js";
 import { withPluginRuntimeGenerationScope } from "../plugins/runtime/generation-scope.js";
 import { listManifestSyntheticAuthProviderRefs } from "../plugins/synthetic-auth.runtime.js";
+import { runInDetachedAsyncContext } from "../shared/detached-async-context.js";
 import { resolveGlobalSingleton } from "../shared/global-singleton.js";
 import { getOrCreateWeakOwnerMap } from "../shared/weak-owner-map.js";
 import { getActiveSkillEnvKeysCore } from "../skills/runtime/env-overrides.js";
@@ -70,6 +73,7 @@ import {
   listRegistrySyntheticAuthProviderRefs,
   scopeSyntheticAuthProviderRefs,
 } from "./prepared-model-runtime.synthetic-auth.js";
+import type { PreparedModelRuntimeOwner } from "./prepared-model-runtime.types.js";
 import type { AuthStorageData } from "./sessions/auth-storage.js";
 
 const log = createSubsystemLogger("agents/prepared-model-runtime");
@@ -115,12 +119,26 @@ type CatalogPoolBorrower = {
   notifyRecovery: (error: Error) => void;
   stop: (error: Error) => Promise<void>;
 };
+export const GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS = 60_000;
+
+function isLeanGatewayCatalogRetirementEnabled(): boolean {
+  return getDatabaseProcessRole() === "gateway" && getResourceProfile() === "lean";
+}
+
 type GatewayCatalogPool = {
   cache: ReturnType<typeof getPluginMetadataSnapshotCache>;
   pool: CatalogPool;
   envFingerprint: string;
   /** Set before the owner closes the pool; a close without it means the worker failed. */
   closing?: true;
+  /** Physical worker is retiring or retired on idle while logical owner fences stay live. */
+  idleRetiring?: boolean;
+  idleRetired?: boolean;
+  idleTimer?: NodeJS.Timeout;
+  clearIdleTimer: () => void;
+  scheduleIdleRetirement: () => void;
+  retireIdle: () => Promise<void>;
+  releaseOwner: () => void;
   close: (error?: Error, mode?: "retire" | "terminate") => Promise<void>;
   borrowers: Set<CatalogPoolBorrower>;
   recovery?: Promise<void>;
@@ -130,9 +148,43 @@ type GatewayCatalogPool = {
 const gatewayCatalog = resolveGlobalSingleton<{
   current?: GatewayCatalogPool;
   rotating?: Promise<void>;
+  activeRequests?: number;
   // Process lifetime: a failed pool is replaced, so the replacement's own counters restart at zero.
   workerFailures?: number;
 }>(Symbol.for("openclaw.gatewayModelCatalogPool"), () => ({}));
+
+/** Returns true when a lean gateway has an idle-retired catalog worker fence in place. */
+export function isGatewayCatalogPoolIdleRetired(): boolean {
+  return (
+    isLeanGatewayCatalogRetirementEnabled() &&
+    (gatewayCatalog.current?.idleRetired === true || gatewayCatalog.current?.idleRetiring === true)
+  );
+}
+
+/** Single transaction-owned worker pool for remote-adoption staging while the shared pool is idle-retired. */
+export function createStagedRemoteCatalogPool(env: NodeJS.ProcessEnv): {
+  pool: CatalogPool;
+  validate?: (result: PreparedModelWorkerResult) => void;
+  close: () => Promise<void>;
+} {
+  const owner: {
+    pool: CatalogPool;
+    validate?: (result: PreparedModelWorkerResult) => void;
+    close: () => Promise<void>;
+  } = {
+    validate: undefined,
+    pool: new CatalogWorkerTaskPool(env, (result) => {
+      const validate = owner.validate;
+      owner.validate = undefined;
+      validate?.(result);
+    }),
+    close: () =>
+      owner.pool.retire(
+        new PreparedModelRuntimePublicationSupersededError("Staged remote catalog pool closed"),
+      ),
+  };
+  return owner;
+}
 
 export function getPreparedModelCatalogWorkerPoolSnapshot() {
   return {
@@ -151,13 +203,60 @@ async function getGatewayCatalogPool(
   input: PreparedModelCatalogWorkerInput,
   metadata: PluginMetadataSnapshot,
   environmentFingerprint: string,
+  assertCallerCurrent: () => void,
 ): Promise<GatewayCatalogPool> {
   const cache = getPluginMetadataSnapshotCache(metadata);
   getPluginCacheRetirementSignal(cache).throwIfAborted();
+  assertCallerCurrent();
   const pending = gatewayCatalog.rotating ?? gatewayCatalog.current?.recovery;
   if (pending) {
     await pending;
-    return getGatewayCatalogPool(input, metadata, environmentFingerprint);
+    return getGatewayCatalogPool(input, metadata, environmentFingerprint, assertCallerCurrent);
+  }
+  if (gatewayCatalog.current?.idleRetired) {
+    const retired = gatewayCatalog.current;
+    const retiredSignal = getPluginCacheRetirementSignal(retired.cache);
+    let pendingReplay: (() => void) | undefined;
+    const wake = (async () => {
+      if (retiredSignal.aborted) {
+        retired.releaseOwner();
+        if (gatewayCatalog.current === retired) {
+          gatewayCatalog.current = undefined;
+        }
+        return;
+      }
+      const { republishPreparedModelRuntimeCatalogAfterIdle } =
+        await import("./prepared-model-runtime.js");
+      const outcome = await republishPreparedModelRuntimeCatalogAfterIdle();
+      if (outcome.status === "committed") {
+        retired.releaseOwner();
+        if (gatewayCatalog.current === retired) {
+          gatewayCatalog.current = undefined;
+        }
+        pendingReplay = outcome.replay;
+        return;
+      }
+      if (outcome.status === "external-superseded" || retiredSignal.aborted) {
+        retired.releaseOwner();
+        if (gatewayCatalog.current === retired) {
+          gatewayCatalog.current = undefined;
+        }
+        return;
+      }
+      throw new PreparedModelRuntimePublicationSupersededError(
+        "Gateway catalog worker is waiting for an active publication before wake",
+      );
+    })();
+    gatewayCatalog.rotating = wake;
+    try {
+      await wake;
+    } finally {
+      if (gatewayCatalog.rotating === wake) {
+        gatewayCatalog.rotating = undefined;
+      }
+    }
+    pendingReplay?.();
+    return getGatewayCatalogPool(input, metadata, environmentFingerprint, assertCallerCurrent);
   }
   if (gatewayCatalog.current?.cache === cache) {
     if (gatewayCatalog.current.envFingerprint === environmentFingerprint) {
@@ -178,14 +277,121 @@ async function getGatewayCatalogPool(
     const signal = getPluginCacheRetirementSignal(cache);
     signal.throwIfAborted();
     let admissionStalled = false;
+    let releasedOwner = false;
     const current: GatewayCatalogPool = {
       cache,
       envFingerprint: environmentFingerprint,
       borrowers: new Set(),
+      clearIdleTimer: () => {
+        if (current.idleTimer) {
+          clearTimeout(current.idleTimer);
+          current.idleTimer = undefined;
+        }
+      },
+      scheduleIdleRetirement: () => {
+        current.clearIdleTimer();
+        if (
+          !isLeanGatewayCatalogRetirementEnabled() ||
+          current.closing ||
+          current.idleRetired ||
+          current.idleRetiring ||
+          current.recovery ||
+          current.pool.isClosed ||
+          gatewayCatalog.current !== current
+        ) {
+          return;
+        }
+        const snap = current.pool.getSnapshot();
+        if (
+          (gatewayCatalog.activeRequests ?? 0) > 0 ||
+          snap.activeTasks > 0 ||
+          snap.pendingTasks > 0
+        ) {
+          return;
+        }
+        current.idleTimer = runInDetachedAsyncContext(() =>
+          setTimeout(() => {
+            current.idleTimer = undefined;
+            void current.retireIdle().catch((error: unknown) => {
+              process.emitWarning(`Gateway catalog idle retirement failed: ${String(error)}`);
+            });
+          }, GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS),
+        );
+        current.idleTimer.unref();
+      },
+      retireIdle: async () => {
+        if (
+          !isLeanGatewayCatalogRetirementEnabled() ||
+          gatewayCatalog.rotating ||
+          gatewayCatalog.current !== current ||
+          current.closing ||
+          current.idleRetired ||
+          current.idleRetiring ||
+          current.recovery ||
+          current.pool.isClosed
+        ) {
+          return;
+        }
+        const snap = current.pool.getSnapshot();
+        if (
+          (gatewayCatalog.activeRequests ?? 0) > 0 ||
+          snap.activeTasks > 0 ||
+          snap.pendingTasks > 0
+        ) {
+          return;
+        }
+        current.clearIdleTimer();
+        const retiring = (async () => {
+          const latest = current.pool.getSnapshot();
+          if (
+            gatewayCatalog.current !== current ||
+            current.closing ||
+            current.idleRetired ||
+            current.recovery ||
+            current.pool.isClosed ||
+            (gatewayCatalog.activeRequests ?? 0) > 0 ||
+            latest.activeTasks > 0 ||
+            latest.pendingTasks > 0
+          ) {
+            return;
+          }
+          current.idleRetiring = true;
+          try {
+            await current.pool.retire(
+              new PreparedModelRuntimePublicationSupersededError(
+                "Gateway catalog worker retired after idle window",
+              ),
+            );
+            current.idleRetired = true;
+          } finally {
+            current.idleRetiring = false;
+          }
+        })();
+        gatewayCatalog.rotating = retiring;
+        try {
+          await retiring;
+        } finally {
+          if (gatewayCatalog.rotating === retiring) {
+            gatewayCatalog.rotating = undefined;
+          }
+        }
+      },
+      releaseOwner: () => {
+        if (releasedOwner) {
+          return;
+        }
+        releasedOwner = true;
+        current.clearIdleTimer();
+        signal.removeEventListener("abort", retire);
+        current.validate = undefined;
+        releaseCache();
+        release();
+      },
       recover: (error) =>
         admissionStalled
           ? Promise.resolve()
           : (current.recovery ??= (async () => {
+              current.clearIdleTimer();
               const borrowers = [...current.borrowers];
               if (!signal.aborted) {
                 for (const borrower of borrowers) {
@@ -209,6 +415,7 @@ async function getGatewayCatalogPool(
             })()),
       close: async (error, mode) => {
         current.closing = true;
+        current.clearIdleTimer();
         signal.removeEventListener("abort", retire);
         if (mode === "retire") {
           const reason =
@@ -221,9 +428,7 @@ async function getGatewayCatalogPool(
         } else {
           await current.pool.close(error);
         }
-        current.validate = undefined;
-        releaseCache();
-        release();
+        current.releaseOwner();
       },
       validate: undefined,
       pool: new CatalogWorkerTaskPool(
@@ -235,9 +440,10 @@ async function getGatewayCatalogPool(
         },
         () => signal.throwIfAborted(),
         (error) => {
+          current.clearIdleTimer();
           // Only the pool itself closes without its owner: its worker failed, exited or timed out.
           // Record it now, once per pool; an idle worker's exit has no request to report it.
-          if (!current.closing && !signal.aborted) {
+          if (!current.closing && !current.idleRetiring && !signal.aborted) {
             admissionStalled = error instanceof PreparedModelCatalogAdmissionStalledError;
             gatewayCatalog.workerFailures = (gatewayCatalog.workerFailures ?? 0) + 1;
             log.warn(
@@ -269,7 +475,7 @@ async function getGatewayCatalogPool(
   } finally {
     gatewayCatalog.rotating = undefined;
   }
-  return getGatewayCatalogPool(input, metadata, environmentFingerprint);
+  return getGatewayCatalogPool(input, metadata, environmentFingerprint, assertCallerCurrent);
 }
 
 export function createPreparedModelCatalogWorkerInput(params: {
@@ -384,6 +590,8 @@ export function createPreparedModelCatalogWorker(
     isCurrent: () => boolean;
     retirementSignal: AbortSignal;
     pluginRegistry?: PluginRegistry;
+    provenance?: PreparedModelRuntimeOwner["provenance"];
+    getStagedPool?: () => object | undefined;
   },
 ): PreparedModelCatalogWorker {
   const workerInput = createPreparedModelCatalogWorkerInput(params);
@@ -421,10 +629,12 @@ export function createPreparedModelCatalogWorker(
     }
   };
   // Direct hosts can supply independent process environments; configured Gateway agents share
-  // its pinned environment and plugin-inventory lifetime.
+  // its pinned environment and plugin-inventory lifetime. On lean gateways, only configured
+  // fleet owners covered by idle wake handoff share the retirable singleton pool.
   const gatewayOwned =
     params.agentFacts.input.allowGatewaySubagentBinding === true &&
-    params.agentFacts.input.env === undefined;
+    params.agentFacts.input.env === undefined &&
+    (!isLeanGatewayCatalogRetirementEnabled() || params.provenance === "configured");
   const environmentFingerprint = fingerprintPreparedRuntimeFacts(workerInput.input.env);
   let pool: CatalogPool | undefined;
   let sharedOwner: GatewayCatalogPool | undefined;
@@ -488,6 +698,14 @@ export function createPreparedModelCatalogWorker(
     let progress: NativeReferenceProgress | undefined;
     let expire = () => controller.abort(new WorkerTaskError("worker task timed out", "timeout"));
     const watchdog = startCatalogWatchdog(() => expire());
+    const stagedOwner = params.getStagedPool?.() as
+      | { pool: CatalogPool; validate?: (result: PreparedModelWorkerResult) => void }
+      | undefined;
+    const useGatewayPool = gatewayOwned && !stagedOwner;
+    if (useGatewayPool) {
+      gatewayCatalog.activeRequests = (gatewayCatalog.activeRequests ?? 0) + 1;
+      gatewayCatalog.current?.clearIdleTimer();
+    }
     try {
       assertCurrent();
       releaseProcessLifetime ??= registerPreparedModelRuntimeClose(stop);
@@ -535,17 +753,26 @@ export function createPreparedModelCatalogWorker(
       }
       controller.signal.throwIfAborted();
       const value = { ...command, syntheticAuth };
-      const shared = gatewayOwned
-        ? await getGatewayCatalogPool(workerInput, metadataSnapshot, environmentFingerprint)
+      const shared = useGatewayPool
+        ? await getGatewayCatalogPool(
+            workerInput,
+            metadataSnapshot,
+            environmentFingerprint,
+            assertCurrent,
+          )
         : undefined;
       if (shared) {
         sharedOwner = requestOwner = shared;
         shared.borrowers.add(borrower);
       }
-      requestPool = pool =
-        shared?.pool ??
-        pool ??
-        new CatalogWorkerTaskPool(workerInput.input.env, (result) => receiveResult(result));
+      if (stagedOwner) {
+        requestPool = stagedOwner.pool;
+      } else {
+        requestPool = pool =
+          shared?.pool ??
+          pool ??
+          new CatalogWorkerTaskPool(workerInput.input.env, (result) => receiveResult(result));
+      }
       const contexts = getOrCreateWeakOwnerMap(acknowledgedContexts, requestPool);
       pending = requestPool.run(
         () => {
@@ -590,6 +817,9 @@ export function createPreparedModelCatalogWorker(
           };
           if (shared) {
             shared.validate = receiveResult;
+          }
+          if (stagedOwner) {
+            stagedOwner.validate = receiveResult;
           }
           let taskInput: PreparedModelCatalogWorkerTask["value"] = reuse
             ? requestInput
@@ -647,14 +877,26 @@ export function createPreparedModelCatalogWorker(
         // Admission pressure rejects this request without retiring the prepared generation.
         throw failure;
       }
-      if (gatewayOwned && requestPool && !requestPool.isClosed && params.isCurrent()) {
+      if (
+        useGatewayPool &&
+        !requestPool &&
+        gatewayCatalog.current?.idleRetired &&
+        params.isCurrent()
+      ) {
+        // A failed idle-wake candidate build keeps the retired owner fenced without bricking callers.
+        controller.abort(error);
+        throw error;
+      }
+      if (useGatewayPool && requestPool && !requestPool.isClosed && params.isCurrent()) {
         controller.abort(error);
         throw error;
       }
       if (
-        gatewayOwned &&
+        useGatewayPool &&
         sharedOwner &&
         sharedOwner.pool.isClosed &&
+        !sharedOwner.idleRetiring &&
+        !sharedOwner.idleRetired &&
         !(failure instanceof PreparedModelRuntimePublicationSupersededError)
       ) {
         // Recovery can abort parent capture before this request receives a pool. A known
@@ -675,12 +917,19 @@ export function createPreparedModelCatalogWorker(
       if (requestOwner && requestOwner.validate === acceptResult) {
         requestOwner.validate = undefined;
       }
+      if (stagedOwner && stagedOwner.validate === acceptResult) {
+        stagedOwner.validate = undefined;
+      }
       credentials?.finish(false);
       task.onRecovery = undefined;
       if (pending) {
         tasks.delete(pending);
       }
       watchdog.stop();
+      if (useGatewayPool) {
+        gatewayCatalog.activeRequests = Math.max(0, (gatewayCatalog.activeRequests ?? 1) - 1);
+        gatewayCatalog.current?.scheduleIdleRetirement();
+      }
     }
     if (message.status === "failed") {
       throw new Error(message.error);
