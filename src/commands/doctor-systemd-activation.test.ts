@@ -10,7 +10,9 @@ import { testApi as configGuardTestApi } from "../cli/program/config-guard.js";
 import * as serviceInstallation from "../cli/run-main-service-installation.js";
 import { createGatewayDispatchStartupTrace } from "../cli/startup-trace.js";
 import { writeOpenClawConfig } from "../config/test-helpers.js";
+import { getGatewayResourceProfile } from "../infra/gateway-resource-profile.js";
 import * as snapshotSource from "../infra/sqlite-snapshot-source.js";
+import { resetGlobalSingletonLifecycleState } from "../shared/global-singleton.js";
 import { withAgentDatabaseStartupAdmission } from "../state/agent-database-startup.js";
 import { withLiveStateReads } from "../state/artifact-preserving-state-reads.js";
 import { OPENCLAW_AGENT_SCHEMA_VERSION } from "../state/openclaw-agent-db-contract.js";
@@ -32,6 +34,7 @@ vi.mock("../cli/run-main-service-installation.js", async (importOriginal) => ({
 const test = it.runIf(process.platform === "linux");
 
 afterEach(async () => {
+  await resetGlobalSingletonLifecycleState(Symbol.for("openclaw.gatewayResourceProfile"));
   await cleanupSessionStateForTest();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -142,6 +145,28 @@ test("backs up and migrates a managed activation, preserving data and skipping r
     expect(
       runtime.log.mock.calls.filter(([line]) => String(line).startsWith("Systemd activation:")),
     ).toHaveLength(1);
+  });
+});
+
+test("publishes the admitted Gateway resource profile before startup preflight opens shared state", async () => {
+  await fixture(async (_pathname, home) => {
+    await writeOpenClawConfig(home, {
+      gateway: { mode: "local", resources: { profile: "lean" } },
+      plugins: { enabled: false },
+      meta: { migrations: { webhookListeners: true } },
+      agents: { defaults: { workspace: path.join(home, "workspace") } },
+    });
+    let observed: string | undefined;
+    const migrate = schemaMigrations.prepareDoctorDatabaseMigrations;
+    vi.spyOn(schemaMigrations, "prepareDoctorDatabaseMigrations").mockImplementation(
+      async (params) => {
+        observed ??= getGatewayResourceProfile()?.configured;
+        return await migrate(params);
+      },
+    );
+    await bootstrap();
+    expect(observed).toBe("lean");
+    expect(getGatewayResourceProfile()).toMatchObject({ configured: "lean", profile: "lean" });
   });
 });
 

@@ -15,6 +15,7 @@ import {
   fsSafeEnvInput,
   normalizeFsSafeNativeEnv,
 } from "../../infra/fs-safe-env.js";
+import { initializeGatewayResourceProfile } from "../../infra/gateway-resource-profile.js";
 import { applyProcessEnvKeys } from "../../infra/process-env.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { ExitError, type RuntimeEnv } from "../../runtime.js";
@@ -748,6 +749,9 @@ export async function recheckGatewayRunBootstrap(
   if (!change) {
     // A projected repair retains the admitted authored revision until its owner writes it.
     prepared.snapshot = current;
+    // State preparation opens shared state before bootstrap, and its carriers place by
+    // profile. Bootstrap resolves the same admitted config again, so listeners see no change.
+    initializeGatewayResourceProfile(current.config.gateway?.resources);
     return true;
   }
   params.runtime.error(
