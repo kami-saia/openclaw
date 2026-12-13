@@ -15,6 +15,7 @@ import { prepareSharedAuthStoreOwnership } from "./auth-profiles/path-resolve.as
 import {
   createStagedRemoteCatalogPool,
   isGatewayCatalogPoolIdleRetired,
+  reserveWarmGatewayCatalogPool,
 } from "./prepared-model-catalog-worker.js";
 import { PreparedModelRuntimePublicationSupersededError } from "./prepared-model-runtime.errors.js";
 import {
@@ -284,9 +285,12 @@ async function publishPreparedModelRuntimeCatalogReplacement(
     signal,
     host.onPluginGenerationRetired,
   );
-  const stagedPool = isGatewayCatalogPoolIdleRetired()
-    ? createStagedRemoteCatalogPool(claims[0]!.input.env ?? process.env)
-    : undefined;
+  const releaseWarmReservation = reserveWarmGatewayCatalogPool();
+  const stagedPool = releaseWarmReservation
+    ? undefined
+    : isGatewayCatalogPoolIdleRetired()
+      ? createStagedRemoteCatalogPool(claims[0]!.input.env ?? process.env)
+      : undefined;
   const candidates = claims.map(({ input, generation }) => {
     const candidate = prepareModelRuntimeOwner(input, "configured", "static");
     candidate.stagedCatalogPool = stagedPool;
@@ -422,6 +426,7 @@ async function publishPreparedModelRuntimeCatalogReplacement(
     return true;
   } finally {
     signal.removeEventListener("abort", retireCandidates);
+    releaseWarmReservation?.();
     await stagedPool?.close().catch(() => undefined);
     if (!publication.state.committed) {
       retireCandidates();

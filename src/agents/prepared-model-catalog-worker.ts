@@ -161,6 +161,24 @@ export function isGatewayCatalogPoolIdleRetired(): boolean {
   );
 }
 
+/** Pins a warm shared pool against planned idle retirement for the span of a remote adoption transaction. */
+export function reserveWarmGatewayCatalogPool(): (() => void) | undefined {
+  if (!isLeanGatewayCatalogRetirementEnabled() || isGatewayCatalogPoolIdleRetired()) {
+    return undefined;
+  }
+  gatewayCatalog.activeRequests = (gatewayCatalog.activeRequests ?? 0) + 1;
+  gatewayCatalog.current?.clearIdleTimer();
+  let released = false;
+  return () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    gatewayCatalog.activeRequests = Math.max(0, (gatewayCatalog.activeRequests ?? 1) - 1);
+    gatewayCatalog.current?.scheduleIdleRetirement();
+  };
+}
+
 /** Single transaction-owned worker pool for remote-adoption staging while the shared pool is idle-retired. */
 export function createStagedRemoteCatalogPool(env: NodeJS.ProcessEnv): {
   pool: CatalogPool;

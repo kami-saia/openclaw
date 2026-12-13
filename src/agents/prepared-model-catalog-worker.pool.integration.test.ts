@@ -1350,6 +1350,73 @@ describe("Gateway catalog worker pool", () => {
       }
     });
 
+    it("pins a warm lean worker against planned idle retirement across remote catalog adoption", async ({
+      signal,
+    }) => {
+      stubGatewayProfile("lean");
+      const sourceUrl = "https://catalog.openclaw.ai/models/v2/catalog.json";
+      const makeBundle = (generatedAt: number) => ({
+        source_url: sourceUrl,
+        bundle_json: JSON.stringify({
+          schemaVersion: 1,
+          sourceCommit: "fixture",
+          generatedAt,
+          providers: {
+            "remote-fixture": {
+              models: [{ id: `remote-model-${generatedAt}`, name: `Remote ${generatedAt}` }],
+            },
+          },
+        }),
+      });
+      const stored = vi.fn(() => makeBundle(200));
+      setRemoteModelCatalogOverlaySourcesForTest({
+        bundledGeneratedAt: () => 100,
+        readStoredCatalog: stored,
+      });
+      await prepareRemoteModelCatalogStartupSnapshot();
+      const batchEntered = createDeferredCore();
+      const batchRelease = createDeferredCore();
+      try {
+        const observed = observeWorkers();
+        const fixture = await createFleetFixture(observed.subscribe, false, {
+          publication: "individual",
+        });
+        const [agentA] = fixture.snapshots;
+        await loadCompletedFullCatalog(agentA!);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await loadAuth(agentA!);
+        // Advance to TTL - 1 ms while worker is still warm.
+        await vi.advanceTimersByTimeAsync(GATEWAY_CATALOG_WORKER_LEAN_IDLE_TTL_MS - 1);
+        expectPool({ workers: 1 });
+
+        const realBatch = preparedModelRuntimeOwner.publishPreparedModelRuntimeOwnerBatch;
+        vi.spyOn(
+          preparedModelRuntimeOwner,
+          "publishPreparedModelRuntimeOwnerBatch",
+        ).mockImplementationOnce(async (...args) => {
+          batchEntered.resolve();
+          await batchRelease.promise;
+          return realBatch(...args);
+        });
+        stored.mockReturnValue(makeBundle(300));
+        const adoption = applyRemoteModelCatalogUpdate(() => fixture.config);
+        await withinTest(batchEntered.promise, signal);
+        // Cross the original idle expiry while static batch is held after pool selection.
+        await vi.advanceTimersByTimeAsync(5_000);
+        expectPool({ workers: 1 });
+        vi.useRealTimers();
+        batchRelease.resolve();
+        expect(await adoption).toBe("published");
+        expect(captureRemoteModelCatalogStartupSnapshot()?.generatedAt).toBe(300);
+        expect(currentRuntime(fixture, 0).isCurrent()).toBe(true);
+        expect(observed.spawned).toHaveLength(1);
+      } finally {
+        batchRelease.resolve();
+        setRemoteModelCatalogOverlaySourcesForTest(undefined);
+        vi.useRealTimers();
+      }
+    });
+
     it("returns retained rows past the 5s foreground deadline during held wake and replays disjoint P and Q", async ({
       signal,
     }) => {
