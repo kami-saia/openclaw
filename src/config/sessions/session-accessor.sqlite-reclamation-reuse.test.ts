@@ -5,6 +5,7 @@ import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { Worker, WorkerOptions } from "node:worker_threads";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as databaseProcessRole from "../../infra/database-engine/admission-scope.js";
+import * as gatewayResourceProfile from "../../infra/gateway-resource-profile.js";
 import {
   readSqliteDatabaseIntegrityVerification,
   readSqliteDatabaseCleanClose,
@@ -674,12 +675,15 @@ test.each(["idle", "active"] as const)(
 );
 
 test.each([
-  ["gateway", SQLITE_IDLE_HANDLE_TTL_MS],
-  ["cli-oneshot", 30_000],
+  ["gateway", "standard", SQLITE_IDLE_HANDLE_TTL_MS],
+  ["gateway", "lean", 60_000],
+  ["cli-oneshot", "standard", 30_000],
+  ["cli-oneshot", "lean", 30_000],
 ] as const)(
-  "retires a %s Worker after its idle window and opens a new one",
-  async (role, idleMs) => {
+  "retires a %s (%s) Worker after its idle window and opens a new one",
+  async (role, profile, idleMs) => {
     vi.spyOn(databaseProcessRole, "getDatabaseProcessRole").mockReturnValue(role);
+    vi.spyOn(gatewayResourceProfile, "getResourceProfile").mockReturnValue(profile);
     const fixture = createFixture(["first", "second", "third"]);
     invalidateOpenClawAgentDatabaseValidation(fixture.database.path, "a maintenance write");
     validation.admissionPath = fixture.database.path;

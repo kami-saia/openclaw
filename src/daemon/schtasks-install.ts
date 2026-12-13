@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
 import { uniqueStrings } from "@openclaw/normalization-core/string-normalization";
-import { DOMParser } from "linkedom";
 import { ignoreMissingPath } from "../infra/errno.js";
 import { inspectPortUsage } from "../infra/ports-inspect.js";
 import { WINDOWS_POWERSHELL_COLD_SPAWN_TIMEOUT_MS } from "../infra/windows-powershell-spawn.js";
@@ -59,7 +58,6 @@ import {
 } from "./schtasks-runtime.js";
 import { probeScheduledTaskExists } from "./schtasks-state-probe.js";
 import { buildScheduledTaskXml, writeTaskXmlTempFile } from "./schtasks-xml.js";
-import { preserveServicePolicyXml } from "./service-policy-xml.js";
 import { resolveTaskUser } from "./service-process-env.js";
 import type {
   GatewayServiceEnv,
@@ -316,12 +314,15 @@ export async function installScheduledTask(
       const original = registration?.xml;
       // Password credentials are absent from exported XML. Re-registering would discard
       // an operator's working unattended account; refresh its launcher files in place.
-      if (
-        original &&
-        new DOMParser()
-          .parseFromString(original, "text/xml")
-          .querySelector("Principals > Principal > LogonType")?.textContent === "Password"
-      ) {
+      let isPasswordTask = false;
+      if (original) {
+        const { DOMParser } = await import("linkedom");
+        isPasswordTask =
+          new DOMParser()
+            .parseFromString(original, "text/xml")
+            .querySelector("Principals > Principal > LogonType")?.textContent === "Password";
+      }
+      if (isPasswordTask) {
         assertGatewayServiceUpdateCurrent();
         activationAttempted = true;
         const passwordTaskActivation = await runScheduledTaskOrThrow({
@@ -347,6 +348,7 @@ export async function installScheduledTask(
         interactive: activationEnv.OPENCLAW_SERVICE_KIND === "node",
       });
       if (definitionTransaction?.preservePolicy?.length) {
+        const { preserveServicePolicyXml } = await import("./service-policy-xml.js");
         expectedXml = preserveServicePolicyXml(
           expectedXml,
           await readScheduledTaskDefinition(activationEnv),

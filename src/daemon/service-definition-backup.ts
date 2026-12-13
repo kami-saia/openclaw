@@ -17,7 +17,6 @@ import { assertNoSystemLaunchDaemonOwnership } from "./launchd-system.js";
 import { readScheduledTaskDefinition, restoreScheduledTaskDefinition } from "./schtasks-control.js";
 import { resolveTaskLauncherScriptPath, resolveTaskScriptPath } from "./schtasks-layout.js";
 import { scheduledTaskXmlPolicy, setScheduledTaskXmlEnabled } from "./schtasks-xml-enabled.js";
-import { auditScheduledTaskDefinition } from "./service-audit-schtasks.js";
 import type { ServiceDefinitionDrift } from "./service-audit-types.js";
 import {
   GatewayServiceDefinitionBackupReceiptSchema,
@@ -139,6 +138,7 @@ function mutationHooks(
       throw new Error("Scheduled Task publication was not admitted.");
     }
     const findings: ServiceDefinitionDrift[] = [];
+    const { auditScheduledTaskDefinition } = await import("./service-audit-schtasks.js");
     const xml = await auditScheduledTaskDefinition(
       params.env,
       findings,

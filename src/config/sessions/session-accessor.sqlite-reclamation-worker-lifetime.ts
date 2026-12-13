@@ -3,10 +3,12 @@ import { addAbortListener } from "node:events";
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { toStringifiedError } from "@openclaw/normalization-core/error-coercion";
+import { getDatabaseProcessRole } from "../../infra/database-engine/admission-scope.js";
 import {
   getDatabaseEngineSelection,
   withDatabaseEngineSelection,
 } from "../../infra/database-engine/context.js";
+import { getResourceProfile } from "../../infra/gateway-resource-profile.js";
 import { captureStateDatabaseAccess } from "../../infra/gateway-state-owner.js";
 import { resolveAgentDatabaseIdleHandleTtlMs } from "../../infra/sqlite-handle-lifecycle.js";
 import { publishSqliteWalCheckpointObservation } from "../../infra/sqlite-wal-checkpoint.js";
@@ -85,6 +87,13 @@ type MutationRunParams<Result> = {
 };
 const log = createSubsystemLogger("session-sqlite");
 const memoryPressure = channel("openclaw.memory.critical");
+const SQLITE_LEAN_RECLAMATION_WORKER_IDLE_TTL_MS = 60_000;
+
+function resolveSqliteReclamationWorkerIdleTtlMs(): number {
+  return getDatabaseProcessRole() === "gateway" && getResourceProfile() === "lean"
+    ? SQLITE_LEAN_RECLAMATION_WORKER_IDLE_TTL_MS
+    : resolveAgentDatabaseIdleHandleTtlMs();
+}
 
 /** Retains only the admitted connection; each caller owns its plan, claim and commit gate. */
 export class SqliteReclamationWorker {
@@ -185,7 +194,7 @@ export class SqliteReclamationWorker {
         this.transport?.channel.unref();
         // The Worker pins its agent database and lease until it retires.
         this.idle = runInDetachedAsyncContext(() =>
-          setTimeout(this.onIdle, resolveAgentDatabaseIdleHandleTtlMs()),
+          setTimeout(this.onIdle, resolveSqliteReclamationWorkerIdleTtlMs()),
         );
         this.idle.unref();
         if (this.onRetired) {
