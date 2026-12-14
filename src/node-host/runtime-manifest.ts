@@ -70,7 +70,7 @@ export function buildNodeHostManifest(params: {
         NODE_TERMINAL_UPLOAD_COMMAND,
       ],
     ],
-    ["mcp", [NODE_MCP_TOOLS_CALL_COMMAND]],
+    ["mcp", params.execApprovalsMode === "signed" ? [] : [NODE_MCP_TOOLS_CALL_COMMAND]],
     ["device", params.installedAppsSharingEnabled ? [NODE_DEVICE_APPS_COMMAND] : []],
     [
       NODE_CLAUDE_SKILLS_CAPABILITY,

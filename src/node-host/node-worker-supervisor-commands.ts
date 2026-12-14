@@ -184,6 +184,7 @@ export async function invokeNodeWorkerSupervisorCommand(params: {
   gatewayUrl?: string;
   gatewayTlsFingerprint?: string;
   gatewayCloudflareAccess?: CloudflareAccessCredentials;
+  signedMode?: boolean;
   signal?: AbortSignal;
 }) {
   const { supervisor, bundleInstaller, workspace, paramsJSON, signal } = params;
@@ -315,6 +316,14 @@ export async function invokeNodeWorkerSupervisorCommand(params: {
   const invoke = Object.hasOwn(commands, params.command) ? commands[params.command] : undefined;
   if (!invoke) {
     return { handled: false as const };
+  }
+  if (params.signedMode === true) {
+    return {
+      handled: true as const,
+      ok: false as const,
+      code: "UNAVAILABLE" as const,
+      message: "worker supervisor commands are refused in signed approvals mode",
+    };
   }
   const workspaceCommand =
     params.command === NODE_WORKER_WORKSPACE_EXEC_COMMAND ||

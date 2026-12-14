@@ -161,7 +161,11 @@ export async function prepareNodeHostRuntime(params?: {
     params?.enableAgentRuns === true && config.nodeHost?.agentRuns?.claude?.enabled === true
       ? await resolveExecutableTrustPathFromEnv("claude", pathEnv)
       : null;
+  // Node-local trust boundary: only this machine's config can loosen it.
+  // Signed mode disables worker hosting so unsigned supervisor/desktop launches cannot bypass phone signatures.
+  const execApprovalsMode = resolveNodeHostExecApprovalsMode(config.nodeHost);
   let workerRunsEnabled =
+    execApprovalsMode !== "signed" &&
     !commandAllowlist &&
     (params?.forceWorkerRuns === true || config.nodeHost?.workerRuns?.enabled === true);
   // Provider transport belongs to this dedicated node, not the Gateway or a paired host.
@@ -263,8 +267,6 @@ export async function prepareNodeHostRuntime(params?: {
     subprocessWorkers && platform !== "win32"
       ? snapshotNodeWorkerNativeInference(config, env, platform)
       : undefined;
-  // Node-local trust boundary: only this machine's config can loosen it.
-  const execApprovalsMode = resolveNodeHostExecApprovalsMode(config.nodeHost);
   const skills =
     commandAllowlist || config.nodeHost?.skills?.enabled === false ? null : scanNodeHostedSkills();
   // node-pty's platform binary is an optional dependency. Check once, without launching a shell.

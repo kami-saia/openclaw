@@ -1,6 +1,10 @@
 /** Forgery matrix for phone-signed exec approvals. */
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
+import {
+  checkApprovalSignatureRelay,
+  ExecApprovalSignatureRelayStore,
+} from "../gateway/exec-approval-signature-relay.js";
 import { buildSystemRunApprovalBinding } from "../infra/system-run-approval-binding.js";
 import {
   approverIdForPublicKey,
@@ -253,6 +257,102 @@ describe("applySignedExecApprovalGate", () => {
     expect(result).toEqual({
       ok: false,
       message: "SYSTEM_RUN_DENIED: signed approval already used",
+    });
+  });
+
+  it("refuses unsigned executionContext overrides in signed mode", async () => {
+    const result = await applySignedExecApprovalGate({
+      params: {
+        ...base,
+        executionContext: { subagent: true },
+      },
+      mode: "signed",
+      nodeId: NODE_ID,
+    });
+    expect(result).toEqual({
+      ok: false,
+      message: "SYSTEM_RUN_DENIED: executionContext overrides are refused in signed approvals mode",
+    });
+  });
+
+  it("cross-checks Eyrie fixture through gateway relay and node verification, and fails closed on U+0085 whitespace mismatch", () => {
+    const relay = new ExecApprovalSignatureRelayStore();
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const spkiB64 = publicKey.export({ type: "spki", format: "der" }).toString("base64");
+    const approverId = approverIdForPublicKey(spkiB64);
+    const now = 1_800_000_000_000;
+    // Matches Eyrie core/src/approver_tests.rs dump_cross_check_fixture.
+    const fixtureRequest = {
+      argv: ["ls\u202ex", " a ", "b\nc"],
+      cwd: "  /tmp/x ",
+      agentId: " main ",
+      sessionKey: "agent:main:main",
+      mutableFileOperand: { argvIndex: 1, path: "/p", sha256: "ab" },
+    };
+    const binding = buildSystemRunApprovalBinding(fixtureRequest).binding;
+    const payloadJSON = JSON.stringify({
+      v: 1,
+      nodeId: NODE_ID,
+      approvalId: "eyrie-cross-1",
+      decision: "allow-once",
+      binding,
+      mutableFileOperand: fixtureRequest.mutableFileOperand,
+      expiresAt: now + 300_000,
+    });
+    const sig = {
+      approverId,
+      payloadJSON,
+      signature: crypto
+        .sign("sha256", Buffer.from(payloadJSON), { key: privateKey, dsaEncoding: "der" })
+        .toString("base64"),
+    };
+
+    expect(checkApprovalSignatureRelay(sig, "eyrie-cross-1", "allow-once", now)).toBeNull();
+    relay.put("eyrie-cross-1", sig, now);
+    const forwarded = relay.take("eyrie-cross-1", now);
+    expect(forwarded).toEqual(sig);
+    expect(relay.take("eyrie-cross-1", now)).toBeNull();
+
+    const ok = verifySignedExecApproval({
+      signature: forwarded!,
+      nodeId: NODE_ID,
+      request: fixtureRequest,
+      approvers: [{ id: approverId, publicKey: spkiB64, addedAtMs: 0 }],
+      nowMs: now,
+    });
+    expect(ok).toMatchObject({ ok: true, approverId });
+
+    // Rust trim() strips U+0085 (NEL) whereas JS String.prototype.trim() does not:
+    // if a phone signs a NEL-trimmed cwd while the node keeps NEL, verification fails closed.
+    const nelRequest = { ...fixtureRequest, cwd: "\u0085/tmp/x" };
+    const rustTrimmedPayload = JSON.stringify({
+      v: 1,
+      nodeId: NODE_ID,
+      approvalId: "eyrie-nel-1",
+      decision: "allow-once",
+      binding: buildSystemRunApprovalBinding({ ...fixtureRequest, cwd: "/tmp/x" }).binding,
+      mutableFileOperand: fixtureRequest.mutableFileOperand,
+      expiresAt: now + 300_000,
+    });
+    const nelSig = {
+      approverId,
+      payloadJSON: rustTrimmedPayload,
+      signature: crypto
+        .sign("sha256", Buffer.from(rustTrimmedPayload), { key: privateKey, dsaEncoding: "der" })
+        .toString("base64"),
+    };
+    expect(checkApprovalSignatureRelay(nelSig, "eyrie-nel-1", "allow-once", now)).toBeNull();
+    relay.put("eyrie-nel-1", nelSig, now);
+    const nelVerdict = verifySignedExecApproval({
+      signature: relay.take("eyrie-nel-1", now)!,
+      nodeId: NODE_ID,
+      request: nelRequest,
+      approvers: [{ id: approverId, publicKey: spkiB64, addedAtMs: 0 }],
+      nowMs: now,
+    });
+    expect(nelVerdict).toEqual({
+      ok: false,
+      reason: expect.stringContaining("signed approval binding mismatch"),
     });
   });
 });

@@ -56,6 +56,12 @@ export async function applySignedExecApprovalGate(params: {
       message: "SYSTEM_RUN_DENIED: env overrides are refused in signed approvals mode",
     };
   }
+  if (request.executionContext !== undefined && request.executionContext !== null) {
+    return {
+      ok: false,
+      message: "SYSTEM_RUN_DENIED: executionContext overrides are refused in signed approvals mode",
+    };
+  }
   const stripped = stripApproval(request);
   if (request.approvalSignature === undefined || request.approvalSignature === null) {
     return { ok: true, params: stripped, verifiedDecision: null };

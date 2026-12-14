@@ -500,9 +500,12 @@ created are rejected instead of changing what the node executes.
 
 ### Signed approvals (phone keys)
 
-With `nodeHost.execApprovalsMode: "signed"`, the node runs nothing that needs
+With `nodeHost.execApprovals.mode: "signed"`, the node runs nothing that needs
 approval unless a pinned phone key signed that exact command. The Gateway
-cannot approve on its own and cannot change the policy.
+cannot approve on its own and cannot change the policy. Signed mode also refuses
+unsigned `env`/`executionContext` overrides on `system.run`, plugin exec, worker
+hosting, and `mcp.tools.call`. Keep opt-in `nodeHost.agentRuns.claude` disabled
+on admin VMs (Claude stdin/prompt are outside the signed argv binding).
 
 ```bash
 openclaw node approvers pair     # one-time QR, open for 5 minutes, closes after one phone

@@ -981,4 +981,50 @@ describe("node host invoke", () => {
       allowlistRules: [],
     });
   });
+
+  it("refuses worker supervisor launches and mcp.tools.call on direct frames in signed approvals mode", async () => {
+    const launch = vi.fn(async () => ({ launchId: "unexpected" }));
+    const callTool = vi.fn(async () => ({ content: [] }));
+    const client = new TestGatewayClient({ deviceIdentity: null });
+    const request = vi.spyOn(client, "request").mockResolvedValue(null);
+    const runtime = {
+      execApprovalsMode: "signed" as const,
+      workerSupervisor: { launch } as never,
+    };
+    const mcpManager = { callTool } as never;
+
+    for (const command of ["worker.desktop.launch.v1", "worker.launch.v1", "mcp.tools.call.v1"]) {
+      request.mockClear();
+      const id = "signed-" + command;
+      await handleInvoke(
+        {
+          id,
+          nodeId: "node-1",
+          command,
+          paramsJSON: JSON.stringify({
+            executablePath: "/bin/echo",
+            server: "srv",
+            tool: "run",
+          }),
+        },
+        client,
+        { current: async () => [] },
+        mcpManager,
+        runtime,
+      );
+      expect(request).toHaveBeenCalledWith(
+        "node.invoke.result",
+        expect.objectContaining({
+          id,
+          ok: false,
+          error: expect.objectContaining({
+            code: "UNAVAILABLE",
+            message: expect.stringContaining("signed approvals mode"),
+          }),
+        }),
+      );
+    }
+    expect(launch).not.toHaveBeenCalled();
+    expect(callTool).not.toHaveBeenCalled();
+  });
 });

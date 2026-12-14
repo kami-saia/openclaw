@@ -46,16 +46,45 @@ export type NodeApproverEnrollResult =
   | { ok: true; approver: ExecApprover }
   | { ok: false; reason: string };
 
+function toNullProtoUsed(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = Object.create(null);
+  if (!raw || typeof raw !== "object") {
+    return out;
+  }
+  for (const [id, expiresAt] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof expiresAt === "number" && Number.isFinite(expiresAt)) {
+      Object.defineProperty(out, id, {
+        value: expiresAt,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+  return out;
+}
+
 function normalizeState(stored: ApproversState | undefined): ApproversState {
   return {
     version: 1,
     approvers: Array.isArray(stored?.approvers) ? stored.approvers : [],
-    used: stored?.used && typeof stored.used === "object" ? stored.used : {},
+    used: toNullProtoUsed(stored?.used),
   };
 }
 
 function pruneUsed(used: Record<string, number>, nowMs: number): Record<string, number> {
-  return Object.fromEntries(Object.entries(used).filter(([, expiresAt]) => expiresAt > nowMs));
+  const out: Record<string, number> = Object.create(null);
+  for (const [id, expiresAt] of Object.entries(used)) {
+    if (typeof expiresAt === "number" && Number.isFinite(expiresAt) && expiresAt > nowMs) {
+      Object.defineProperty(out, id, {
+        value: expiresAt,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+  return out;
 }
 
 /** HMAC the phone computes over its public key and the node id it scanned. */
@@ -336,7 +365,12 @@ function authorizeSignedApproval(
             result = { ok: false, reason: "signed approval already used" };
             return stored;
           }
-          used[result.payload.approvalId] = result.payload.expiresAt;
+          Object.defineProperty(used, result.payload.approvalId, {
+            value: result.payload.expiresAt,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
           return { ...state, used };
         },
         input.nowMs,

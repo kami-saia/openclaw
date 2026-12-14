@@ -128,39 +128,46 @@ describe("node approvers", () => {
     expect(await listNodeApprovers({ env })).toHaveLength(1);
   });
 
-  it("burns an approval id once and survives a store reopen", async () => {
-    const env = await createEnv();
-    const phone = keypair();
-    const approver = await addNodeApprover({ publicKey: phone.publicKey, env });
-    const request = { argv: ["echo", "ok"], agentId: "main", sessionKey: "s1" };
-    const payloadJSON = JSON.stringify({
-      v: 1,
-      nodeId: NODE_ID,
-      approvalId: "ap-1",
-      decision: "allow-once",
-      binding: buildSystemRunApprovalBinding(request).binding,
-      expiresAt: Date.now() + 60_000,
-    });
-    const signature = {
-      approverId: approver.id,
-      payloadJSON,
-      signature: crypto
-        .sign("sha256", Buffer.from(payloadJSON), { key: phone.privateKey, dsaEncoding: "der" })
-        .toString("base64"),
-    };
-    const authorize = createSignedApprovalAuthorizer({ env });
-    const input = { signature, nodeId: NODE_ID, request, nowMs: Date.now() };
-    await expect(authorize(input)).resolves.toMatchObject({ ok: true });
-    await closeOpenClawStateDatabaseAsync();
-    closeOpenClawStateDatabaseForTest();
-    await expect(authorize(input)).resolves.toEqual({
-      ok: false,
-      reason: "signed approval already used",
-    });
-    await removeNodeApprover({ id: approver.id, env });
-    await expect(authorize({ ...input, signature: { ...signature } })).resolves.toEqual({
-      ok: false,
-      reason: "approver is not enrolled on this node",
-    });
-  });
+  it.each(["ap-1", "__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "burns approval id %s once and survives a store reopen",
+    async (approvalId) => {
+      const env = await createEnv();
+      const phone = keypair();
+      const approver = await addNodeApprover({ publicKey: phone.publicKey, env });
+      const request = { argv: ["echo", "ok"], agentId: "main", sessionKey: "s1" };
+      const payloadJSON = JSON.stringify({
+        v: 1,
+        nodeId: NODE_ID,
+        approvalId,
+        decision: "allow-once",
+        binding: buildSystemRunApprovalBinding(request).binding,
+        expiresAt: Date.now() + 60_000,
+      });
+      const signature = {
+        approverId: approver.id,
+        payloadJSON,
+        signature: crypto
+          .sign("sha256", Buffer.from(payloadJSON), { key: phone.privateKey, dsaEncoding: "der" })
+          .toString("base64"),
+      };
+      const authorize = createSignedApprovalAuthorizer({ env });
+      const input = { signature, nodeId: NODE_ID, request, nowMs: Date.now() };
+      await expect(authorize(input)).resolves.toMatchObject({ ok: true });
+      await expect(authorize(input)).resolves.toEqual({
+        ok: false,
+        reason: "signed approval already used",
+      });
+      await closeOpenClawStateDatabaseAsync();
+      closeOpenClawStateDatabaseForTest();
+      await expect(authorize(input)).resolves.toEqual({
+        ok: false,
+        reason: "signed approval already used",
+      });
+      await removeNodeApprover({ id: approver.id, env });
+      await expect(authorize({ ...input, signature: { ...signature } })).resolves.toEqual({
+        ok: false,
+        reason: "approver is not enrolled on this node",
+      });
+    },
+  );
 });

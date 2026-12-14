@@ -161,6 +161,25 @@ it("keeps exec approvals writes off the surface of local-only nodes", async () =
   }
 });
 
+it("disables worker hosting and omits mcp.tools.call in signed approvals mode", async () => {
+  const registry = createEmptyPluginRegistry();
+  plugins.setActivePluginRegistry(registry);
+  const prepared = await prepareNodeHostRuntime({
+    config: {
+      nodeHost: {
+        execApprovals: { mode: "signed" },
+        workerRuns: { enabled: true },
+      },
+    },
+    env: { PATH: "/usr/bin" },
+    forceWorkerRuns: true,
+  });
+  expect(prepared.workerHostingEnabled).toBe(false);
+  expect(prepared.manifest.commands).not.toContain("mcp.tools.call.v1");
+  expect(prepared.manifest.caps).not.toContain("mcp");
+  expect(prepared.manifest.commands).toContain("system.approvers.enroll");
+});
+
 it("fails startup when the command allowlist is empty", async () => {
   await expect(prepareNodeHostRuntime({ config: {}, commands: [] })).rejects.toThrow(
     "empty allowlist",

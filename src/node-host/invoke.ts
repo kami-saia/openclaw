@@ -306,6 +306,7 @@ export async function handleInvoke(
       gatewayUrl: runtime.gatewayUrl,
       gatewayTlsFingerprint: runtime.gatewayTlsFingerprint,
       gatewayCloudflareAccess: runtime.gatewayCloudflareAccess,
+      signedMode: runtime.execApprovalsMode === "signed",
       signal: runtime.signal,
     });
     const result = workerSupervisorResult.handled
@@ -485,6 +486,10 @@ export async function handleInvoke(
     }
 
     if (command === NODE_MCP_TOOLS_CALL_COMMAND) {
+      if (runtime.execApprovalsMode === "signed") {
+        await response.error("UNAVAILABLE", "mcp.tools.call is refused in signed approvals mode");
+        return;
+      }
       const signal = runtime.signal;
       if (!mcpManager) {
         await response.error("MCP_SERVER_UNAVAILABLE", "node host MCP is unavailable");
