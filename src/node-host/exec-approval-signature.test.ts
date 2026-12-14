@@ -1,5 +1,8 @@
 /** Forgery matrix for phone-signed exec approvals. */
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   checkApprovalSignatureRelay,
@@ -275,80 +278,94 @@ describe("applySignedExecApprovalGate", () => {
     });
   });
 
-  it("cross-checks Eyrie fixture through gateway relay and node verification, and fails closed on U+0085 whitespace mismatch", () => {
+  it("verifies the verbatim Rust-emitted Eyrie fixture through gateway relay and fails closed on NEL-only cwd", () => {
     const relay = new ExecApprovalSignatureRelayStore();
     const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
     const spkiB64 = publicKey.export({ type: "spki", format: "der" }).toString("base64");
     const approverId = approverIdForPublicKey(spkiB64);
-    const now = 1_800_000_000_000;
-    // Matches Eyrie core/src/approver_tests.rs dump_cross_check_fixture.
-    const fixtureRequest = {
-      argv: ["ls\u202ex", " a ", "b\nc"],
-      cwd: "  /tmp/x ",
-      agentId: " main ",
-      sessionKey: "agent:main:main",
-      mutableFileOperand: { argvIndex: 1, path: "/p", sha256: "ab" },
+
+    // Envelope written by Rust approver::tests::dump_cross_check_fixture; sign fixture.payload verbatim.
+    const fixturePath = path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "fixtures/eyrie-signed-approval.fixture.json",
+    );
+    const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as {
+      now: number;
+      plan: {
+        nodeId: string;
+        argv: string[];
+        cwd?: string | null;
+        agentId?: string | null;
+        sessionKey?: string | null;
+        mutableFileOperand?: unknown;
+      };
+      payload: string;
     };
-    const binding = buildSystemRunApprovalBinding(fixtureRequest).binding;
-    const payloadJSON = JSON.stringify({
-      v: 1,
-      nodeId: NODE_ID,
-      approvalId: "eyrie-cross-1",
-      decision: "allow-once",
-      binding,
-      mutableFileOperand: fixtureRequest.mutableFileOperand,
-      expiresAt: now + 300_000,
-    });
+    const payloadJSON = fixture.payload;
     const sig = {
       approverId,
       payloadJSON,
       signature: crypto
-        .sign("sha256", Buffer.from(payloadJSON), { key: privateKey, dsaEncoding: "der" })
+        .sign("sha256", Buffer.from(payloadJSON, "utf8"), {
+          key: privateKey,
+          dsaEncoding: "der",
+        })
         .toString("base64"),
     };
 
-    expect(checkApprovalSignatureRelay(sig, "eyrie-cross-1", "allow-once", now)).toBeNull();
-    relay.put("eyrie-cross-1", sig, now);
-    const forwarded = relay.take("eyrie-cross-1", now);
+    expect(checkApprovalSignatureRelay(sig, "ap-1", "allow-once", fixture.now)).toBeNull();
+    relay.put("ap-1", sig, fixture.now);
+    const forwarded = relay.take("ap-1", fixture.now);
     expect(forwarded).toEqual(sig);
-    expect(relay.take("eyrie-cross-1", now)).toBeNull();
+    expect(relay.take("ap-1", fixture.now)).toBeNull();
 
     const ok = verifySignedExecApproval({
       signature: forwarded!,
-      nodeId: NODE_ID,
-      request: fixtureRequest,
+      nodeId: fixture.plan.nodeId,
+      request: {
+        argv: fixture.plan.argv,
+        cwd: fixture.plan.cwd,
+        agentId: fixture.plan.agentId,
+        sessionKey: fixture.plan.sessionKey,
+        mutableFileOperand: fixture.plan.mutableFileOperand,
+      },
       approvers: [{ id: approverId, publicKey: spkiB64, addedAtMs: 0 }],
-      nowMs: now,
+      nowMs: fixture.now,
     });
     expect(ok).toMatchObject({ ok: true, approverId });
 
-    // Rust trim() strips U+0085 (NEL) whereas JS String.prototype.trim() does not:
-    // if a phone signs a NEL-trimmed cwd while the node keeps NEL, verification fails closed.
-    const nelRequest = { ...fixtureRequest, cwd: "\u0085/tmp/x" };
-    const rustTrimmedPayload = JSON.stringify({
-      v: 1,
-      nodeId: NODE_ID,
-      approvalId: "eyrie-nel-1",
-      decision: "allow-once",
-      binding: buildSystemRunApprovalBinding({ ...fixtureRequest, cwd: "/tmp/x" }).binding,
-      mutableFileOperand: fixtureRequest.mutableFileOperand,
-      expiresAt: now + 300_000,
-    });
+    // Rust str::trim() treats U+0085 (NEL) as whitespace so a NEL-only cwd encodes as null,
+    // while JS String.prototype.trim() keeps "\u0085". Verification must fail closed on binding mismatch.
+    const nelPayload = payloadJSON.replace('"cwd":"  /tmp/x "', '"cwd":null');
+    expect(nelPayload).not.toBe(payloadJSON);
     const nelSig = {
       approverId,
-      payloadJSON: rustTrimmedPayload,
+      payloadJSON: nelPayload,
       signature: crypto
-        .sign("sha256", Buffer.from(rustTrimmedPayload), { key: privateKey, dsaEncoding: "der" })
+        .sign("sha256", Buffer.from(nelPayload, "utf8"), {
+          key: privateKey,
+          dsaEncoding: "der",
+        })
         .toString("base64"),
     };
-    expect(checkApprovalSignatureRelay(nelSig, "eyrie-nel-1", "allow-once", now)).toBeNull();
-    relay.put("eyrie-nel-1", nelSig, now);
+    expect(checkApprovalSignatureRelay(nelSig, "ap-1", "allow-once", fixture.now)).toBeNull();
+    relay.put("ap-1", nelSig, fixture.now);
+    const nelForwarded = relay.take("ap-1", fixture.now);
+    expect(nelForwarded).toEqual(nelSig);
+    expect(relay.take("ap-1", fixture.now)).toBeNull();
+
     const nelVerdict = verifySignedExecApproval({
-      signature: relay.take("eyrie-nel-1", now)!,
-      nodeId: NODE_ID,
-      request: nelRequest,
+      signature: nelForwarded!,
+      nodeId: fixture.plan.nodeId,
+      request: {
+        argv: fixture.plan.argv,
+        cwd: "\u0085",
+        agentId: fixture.plan.agentId,
+        sessionKey: fixture.plan.sessionKey,
+        mutableFileOperand: fixture.plan.mutableFileOperand,
+      },
       approvers: [{ id: approverId, publicKey: spkiB64, addedAtMs: 0 }],
-      nowMs: now,
+      nowMs: fixture.now,
     });
     expect(nelVerdict).toEqual({
       ok: false,
