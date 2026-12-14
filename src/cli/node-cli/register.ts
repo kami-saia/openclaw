@@ -21,6 +21,9 @@ function addNodeGatewayOptions(command: Command): Command {
     .option("--tls", "Use TLS for the gateway connection")
     .option("--no-tls", "Disable TLS for the gateway connection")
     .option("--tls-fingerprint <sha256>", "Expected TLS certificate fingerprint (sha256)")
+    .option("--relay", "Dial the Gateway through the paired-tunnel relay in --pair")
+    .option("--relay-url <url>", "Paired-tunnel relay URL (requires --relay-server-key)")
+    .option("--relay-server-key <key>", "Pinned Gateway iroh endpoint key (iroh:<64-hex>)")
     .option("--node-id <id>", "Override the generated node instance id")
     .option("--display-name <name>", "Override node display name");
 }

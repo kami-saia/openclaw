@@ -8,12 +8,17 @@ import {
   parseSavedNodeHostOpenClawIdTarget,
   type SavedNodeHostOpenClawIdTarget,
 } from "./openclaw-id-target.js";
+import {
+  parseSavedNodeHostPairedTunnelTarget,
+  type SavedNodeHostPairedTunnelTarget,
+} from "./paired-tunnel-target.js";
 
 /** Gateway endpoint metadata persisted with node-host config. */
 export type NodeHostGatewayConfig = {
-  /** Labs: a verified OpenClaw ID target, never a ws/wss fallback. */
-  kind?: "openclaw-id";
+  /** Pinned tunnel transport target, never a ws/wss fallback. */
+  kind?: "openclaw-id" | "paired-tunnel";
   openclawId?: SavedNodeHostOpenClawIdTarget;
+  pairedTunnel?: SavedNodeHostPairedTunnelTarget;
   host?: string;
   port?: number;
   tls?: boolean;
@@ -88,7 +93,12 @@ export function normalizeStoredNodeHostConfig(value: unknown): NodeHostConfig {
               kind: "openclaw-id" as const,
               openclawId: parseSavedNodeHostOpenClawIdTarget(storedGateway.openclawId),
             }
-          : {}),
+          : storedGateway.kind === "paired-tunnel"
+            ? {
+                kind: "paired-tunnel" as const,
+                pairedTunnel: parseSavedNodeHostPairedTunnelTarget(storedGateway.pairedTunnel),
+              }
+            : {}),
         host: optionalNonEmptyString(storedGateway.host, "gateway_host"),
         port: validatePort(storedGateway.port, "SQLite gateway_port"),
         tls: typeof gatewayTls === "boolean" ? gatewayTls : undefined,
@@ -136,6 +146,14 @@ export function normalizeGatewayConfig(
     return {
       kind: "openclaw-id",
       openclawId: parseSavedNodeHostOpenClawIdTarget(gateway.openclawId),
+    };
+  }
+  if (gateway.kind === "paired-tunnel") {
+    const contextPath = normalizeOptionalString(gateway.contextPath);
+    return {
+      kind: "paired-tunnel",
+      pairedTunnel: parseSavedNodeHostPairedTunnelTarget(gateway.pairedTunnel),
+      ...(contextPath ? { contextPath } : {}),
     };
   }
   const normalized: NodeHostGatewayConfig = {

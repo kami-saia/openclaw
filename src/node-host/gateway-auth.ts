@@ -1,5 +1,8 @@
 import { gatewayOriginScope } from "../../packages/gateway-client/src/gateway-origin-scope.js";
-import { loadDeviceAuthTokenReadOnly } from "../infra/device-auth-store.js";
+import {
+  loadDeviceAuthTokenReadOnly,
+  loadOriginDeviceTokenReadOnly,
+} from "../infra/device-auth-store.js";
 import type { NodeHostGatewayConfig } from "./config.js";
 import { formatGatewayCandidateUrl } from "./gateway-candidate-connection.js";
 
@@ -18,11 +21,18 @@ export async function canReuseNodeHostDeviceToken(params: {
       (candidate) => gatewayOriginScope(formatGatewayCandidateUrl(candidate)) === savedGatewayScope,
     ) &&
     (
-      await loadDeviceAuthTokenReadOnly({
-        deviceId: params.deviceId,
-        role: "node",
-        env: params.env ?? process.env,
-      })
+      await (params.savedGateway?.kind === "paired-tunnel"
+        ? loadOriginDeviceTokenReadOnly({
+            deviceId: params.deviceId,
+            role: "node",
+            gatewayScope: savedGatewayScope,
+            env: params.env ?? process.env,
+          })
+        : loadDeviceAuthTokenReadOnly({
+            deviceId: params.deviceId,
+            role: "node",
+            env: params.env ?? process.env,
+          }))
     )?.token,
   );
 }

@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +23,7 @@ import {
 } from "../state/openclaw-state-db-schema-policy.js";
 import { resolveOpenClawStateSqlitePath } from "../state/openclaw-state-db.paths.js";
 import * as nodeTunnel from "./openclaw-id-transport.js";
+import * as pairedNodeTunnel from "./paired-tunnel-transport.js";
 import {
   expectCalls,
   expectStartupTimeout,
@@ -565,6 +569,261 @@ describe("runNodeHost", () => {
     );
   });
 
+  it("isolates paired-tunnel tokens per serverKey pin in real SQLite, fails closed on CAS decline, and gates ready on permanent socket open", async () => {
+    const oldPin = "iroh:" + "11".repeat(32);
+    const newPin = "iroh:" + "22".repeat(32);
+    const oldSavedGateway = {
+      kind: "paired-tunnel" as const,
+      pairedTunnel: { relayUrl: "https://relay.example/", serverKey: oldPin },
+    };
+    const newTarget = {
+      kind: "paired-tunnel" as const,
+      pairedTunnel: { relayUrl: "https://relay.example/", serverKey: newPin },
+    };
+    const tmpStateDir = fs.mkdtempSync(path.join(os.tmpdir(), "oc-pt-auth-"));
+    const goodEnv = { ...process.env, OPENCLAW_STATE_DIR: tmpStateDir };
+    const {
+      storeDeviceAuthToken,
+      storeOriginDeviceToken,
+      loadOriginDeviceTokenReadOnly,
+      loadDeviceAuthToken,
+    } = await import("../infra/device-auth-store.js");
+    const oldScope = "paired-tunnel://" + oldPin.slice(5);
+    const newScope = "paired-tunnel://" + newPin.slice(5);
+    // Prepopulate Gateway A's token in BOTH the global slot and Gateway A's origin scope.
+    await storeDeviceAuthToken({
+      deviceId: "device-test",
+      role: "node",
+      token: "gateway-a-global-token",
+      scopes: [],
+      env: goodEnv,
+    });
+    await storeOriginDeviceToken({
+      deviceId: "device-test",
+      role: "node",
+      gatewayScope: oldScope,
+      token: "gateway-a-scoped-token",
+      scopes: [],
+      env: goodEnv,
+    });
+
+    mocks.loadNodeHostConfig.mockResolvedValue({
+      version: 1,
+      nodeId: "node-1",
+      gateway: oldSavedGateway,
+    });
+
+    let mode: "bootstrap" | "device" = "bootstrap";
+    const promoteToDeviceIdentity = vi.fn(async () => {
+      mode = "device";
+    });
+    vi.spyOn(pairedNodeTunnel, "startNodePairedTunnelTransport").mockResolvedValue({
+      url: "ws://127.0.0.1:44444/secret-cap",
+      bridgeMode: "loopback-tcp",
+      mode: () => mode,
+      peerKey: () => (mode === "bootstrap" ? "iroh:boot" : "iroh:dev"),
+      promoteToDeviceIdentity,
+      formatDiagnostic: (m) => m.replaceAll("secret-cap", "<redacted>"),
+      close: async () => {},
+    });
+
+    try {
+      await withReadyNodeHost(
+        async ({ options }) => {
+          // 1. Gateway B must NOT overwrite savedGateway before permanent auth and must NOT receive Gateway A's token.
+          expect(mocks.configureNodeHost).toHaveBeenCalledWith(
+            expect.objectContaining({ gateway: oldSavedGateway }),
+          );
+          await expect(
+            options.hostDeps?.loadDeviceAuthToken?.({
+              deviceId: "device-test",
+              role: "node",
+              env: goodEnv,
+            }),
+          ).resolves.toBeNull();
+
+          // 2. Declined compare-and-set (expectedToken mismatch -> SQLite resolves null) fails closed and never promotes.
+          await expect(
+            options.hostDeps?.storeDeviceAuthToken?.({
+              deviceId: "device-test",
+              role: "node",
+              token: "gateway-b-token",
+              scopes: [],
+              expectedToken: "stale-nonexistent-token",
+              env: goodEnv,
+            }),
+          ).rejects.toThrow("paired-tunnel device token write declined");
+          expect(promoteToDeviceIdentity).not.toHaveBeenCalled();
+
+          // 3. Valid write with expectedToken: null succeeds strictly in Gateway B's scope without touching Gateway A.
+          await options.hostDeps?.storeDeviceAuthToken?.({
+            deviceId: "device-test",
+            role: "node",
+            token: "gateway-b-token",
+            scopes: [],
+            expectedToken: null,
+            env: goodEnv,
+          });
+          expect(promoteToDeviceIdentity).toHaveBeenCalledOnce();
+          await expect(
+            options.hostDeps?.loadDeviceAuthToken?.({
+              deviceId: "device-test",
+              role: "node",
+              env: goodEnv,
+            }),
+          ).resolves.toMatchObject({ token: "gateway-b-token" });
+          await expect(
+            loadOriginDeviceTokenReadOnly({
+              deviceId: "device-test",
+              role: "node",
+              gatewayScope: oldScope,
+              env: goodEnv,
+            }),
+          ).resolves.toMatchObject({ token: "gateway-a-scoped-token" });
+          await expect(
+            loadDeviceAuthToken({
+              deviceId: "device-test",
+              role: "node",
+              env: goodEnv,
+            }),
+          ).resolves.toMatchObject({ token: "gateway-a-global-token" });
+
+          // 4. Runner instructs GatewayClient to synchronously retire bootstrap-authenticated
+          // sockets before publishing onHelloOk, and once promoted to device mode, permanent hello persists Gateway B's pin.
+          expect(options.reconnectAfterBootstrapAuth).toBe(true);
+          expect(options.preferBootstrapToken).toBe(true);
+          receiveHello(options);
+          expect(mocks.configureNodeHost).toHaveBeenLastCalledWith(
+            expect.objectContaining({ gateway: newTarget }),
+          );
+
+          // 6. clearDeviceAuthToken returns a Promise and clears only Gateway B's scope.
+          const cleared = await options.hostDeps?.clearDeviceAuthToken?.({
+            deviceId: "device-test",
+            role: "node",
+            env: goodEnv,
+          });
+          expect(cleared).toBe(true);
+          await expect(
+            loadOriginDeviceTokenReadOnly({
+              deviceId: "device-test",
+              role: "node",
+              gatewayScope: newScope,
+              env: goodEnv,
+            }),
+          ).resolves.toBeNull();
+          await expect(
+            loadOriginDeviceTokenReadOnly({
+              deviceId: "device-test",
+              role: "node",
+              gatewayScope: oldScope,
+              env: goodEnv,
+            }),
+          ).resolves.toMatchObject({ token: "gateway-a-scoped-token" });
+        },
+        {
+          gatewayTarget: newTarget,
+          gatewayBootstrapToken: "boot-code-123",
+          preferGatewayBootstrapToken: true,
+        },
+      );
+    } finally {
+      fs.rmSync(tmpStateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("selects paired-tunnel peer and WS auth from the same scoped token observation under --pair-if-needed without leaking ambient password", async () => {
+    const pin = "iroh:" + "33".repeat(32);
+    const savedTarget = {
+      kind: "paired-tunnel" as const,
+      pairedTunnel: { relayUrl: "https://relay.example/", serverKey: pin },
+    };
+    const scope = "paired-tunnel://" + pin.slice(5);
+    const tmpStateDir = fs.mkdtempSync(path.join(os.tmpdir(), "oc-pt-pairif-"));
+    const prevStateDir = process.env.OPENCLAW_STATE_DIR;
+    const prevPassword = process.env.OPENCLAW_GATEWAY_PASSWORD;
+    process.env.OPENCLAW_STATE_DIR = tmpStateDir;
+    process.env.OPENCLAW_GATEWAY_PASSWORD = "ambient-secret-password";
+    mocks.loadNodeHostConfig.mockResolvedValue({
+      version: 1,
+      nodeId: "node-1",
+      gateway: savedTarget,
+    });
+    const startSpy = vi
+      .spyOn(pairedNodeTunnel, "startNodePairedTunnelTransport")
+      .mockImplementation(async (opts) => ({
+        url: "ws://127.0.0.1:44445/cap",
+        bridgeMode: "loopback-tcp",
+        mode: () => (opts.bootstrapToken ? "bootstrap" : "device"),
+        peerKey: () => (opts.bootstrapToken ? "iroh:boot" : "iroh:dev"),
+        promoteToDeviceIdentity: async () => {},
+        formatDiagnostic: (m) => m,
+        close: async () => {},
+      }));
+
+    try {
+      // Case A: saved pin exists, but NO scoped token (interrupted first enrollment) -> bootstrap peer + bootstrap WS auth, no ambient password.
+      await withReadyNodeHost(
+        async ({ options }) => {
+          expect(startSpy).toHaveBeenLastCalledWith(
+            expect.objectContaining({ bootstrapToken: "boot-if-needed" }),
+          );
+          expect(options.bootstrapToken).toBe("boot-if-needed");
+          expect(options.preferBootstrapToken).toBe(true);
+          expect(options.reconnectAfterBootstrapAuth).toBe(true);
+          expect(options.password).toBeUndefined();
+          expect(options.token).toBeUndefined();
+        },
+        {
+          gatewayTarget: savedTarget,
+          gatewayBootstrapToken: "boot-if-needed",
+          preferGatewayBootstrapToken: false,
+        },
+      );
+
+      // Case B: valid scoped token now exists in SQLite -> device peer (no bootstrapToken on tunnel), no ambient password.
+      const { storeOriginDeviceToken } = await import("../infra/device-auth-store.js");
+      await storeOriginDeviceToken({
+        deviceId: "device-test",
+        role: "node",
+        gatewayScope: scope,
+        token: "saved-scoped-node-token",
+        scopes: [],
+      });
+      await withReadyNodeHost(
+        async ({ options }) => {
+          expect(startSpy).toHaveBeenLastCalledWith(
+            expect.objectContaining({ bootstrapToken: undefined }),
+          );
+          expect(options.bootstrapToken).toBeUndefined();
+          expect(options.preferBootstrapToken).toBe(false);
+          expect(options.reconnectAfterBootstrapAuth).toBe(false);
+          expect(options.password).toBeUndefined();
+          expect(options.token).toBeUndefined();
+          await expect(
+            options.hostDeps?.loadDeviceAuthToken?.({ deviceId: "device-test", role: "node" }),
+          ).resolves.toMatchObject({ token: "saved-scoped-node-token" });
+        },
+        {
+          gatewayTarget: savedTarget,
+          gatewayBootstrapToken: "boot-if-needed",
+          preferGatewayBootstrapToken: false,
+        },
+      );
+    } finally {
+      if (prevStateDir === undefined) {
+        delete process.env.OPENCLAW_STATE_DIR;
+      } else {
+        process.env.OPENCLAW_STATE_DIR = prevStateDir;
+      }
+      if (prevPassword === undefined) {
+        delete process.env.OPENCLAW_GATEWAY_PASSWORD;
+      } else {
+        process.env.OPENCLAW_GATEWAY_PASSWORD = prevPassword;
+      }
+      fs.rmSync(tmpStateDir, { recursive: true, force: true });
+    }
+  });
   it.each([true, false])(
     "reports first-connection success only after hello (hello=%s)",
     async (hello) => {

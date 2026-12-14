@@ -41,6 +41,7 @@ import { loadDeviceIdentityIfPresentAsync } from "../../infra/device-identity-as
 import { formatErrorMessage } from "../../infra/errors.js";
 import { loadNodeHostConfig } from "../../node-host/config.js";
 import { canReuseNodeHostDeviceToken } from "../../node-host/gateway-auth.js";
+import { sameNodeHostPairedTunnelPin } from "../../node-host/paired-tunnel-target.js";
 import { defaultRuntime } from "../../runtime.js";
 import { VERSION } from "../../version.js";
 import { formatCliCommand } from "../command-format.js";
@@ -267,9 +268,16 @@ export async function runNodeDaemonInstall(opts: NodeDaemonInstallOptions) {
       installDurableCli: true,
       warn,
     });
+  const savedPairedTunnelMatches =
+    gatewayTarget?.kind === "paired-tunnel" &&
+    config?.gateway?.kind === "paired-tunnel" &&
+    sameNodeHostPairedTunnelPin(config.gateway.pairedTunnel, gatewayTarget.pairedTunnel) &&
+    config.gateway.pairedTunnel?.relayUrl === gatewayTarget.pairedTunnel?.relayUrl &&
+    (config.gateway.contextPath ?? undefined) === (gatewayTarget.contextPath ?? undefined);
   const { programArguments, workingDirectory } = await resolveNodeProgramArguments({
     cliEntrypoint,
-    resumeSavedTarget: gatewayTarget?.kind === "openclaw-id",
+    resumeSavedTarget:
+      gatewayTarget?.kind === "openclaw-id" || gatewayTarget?.kind === "paired-tunnel",
     host,
     port,
     contextPath,
@@ -285,6 +293,21 @@ export async function runNodeDaemonInstall(opts: NodeDaemonInstallOptions) {
     runtimePath,
     wrapperPath,
   });
+  if (
+    gatewayTarget?.kind === "paired-tunnel" &&
+    gatewayTarget.pairedTunnel &&
+    !savedPairedTunnelMatches
+  ) {
+    programArguments.push(
+      "--relay-url",
+      gatewayTarget.pairedTunnel.relayUrl,
+      "--relay-server-key",
+      gatewayTarget.pairedTunnel.serverKey,
+    );
+    if (gatewayTarget.contextPath) {
+      programArguments.push("--context-path", gatewayTarget.contextPath);
+    }
+  }
   if (opts.authFromEnv && gatewayTarget?.kind === "openclaw-id") {
     fail("OpenClaw ID nodes use their enrolled key, not --auth-from-env");
     return;
@@ -322,7 +345,9 @@ export async function runNodeDaemonInstall(opts: NodeDaemonInstallOptions) {
       identity &&
       (await canReuseNodeHostDeviceToken({
         savedGateway,
-        gatewayCandidates: [{ host, port, contextPath, tls: Boolean(tls) }],
+        gatewayCandidates: gatewayTarget
+          ? [gatewayTarget]
+          : [{ host, port, contextPath, tls: Boolean(tls) }],
         deviceId: identity.deviceId,
         env: installEnv,
       }))

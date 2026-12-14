@@ -139,6 +139,11 @@ export type GatewayClientOptions = GatewayWebSocketTargetOptions &
     requestTimeoutMs?: number;
     /** Prefer one setup credential for the first successful device-auth exchange. */
     preferBootstrapToken?: boolean;
+    /**
+     * Retire a socket whose accepted connect plan used `bootstrapToken` before
+     * publishing `onHelloOk`, so the client reconnects with the persisted device token.
+     */
+    reconnectAfterBootstrapAuth?: boolean;
     instanceId?: string;
     clientName?: GatewayClientName;
     clientDisplayName?: string;
@@ -514,6 +519,17 @@ export class GatewayClient {
             typeof helloOk.policy?.tickIntervalMs === "number"
               ? helloOk.policy.tickIntervalMs
               : 30_000;
+          if (
+            this.opts.reconnectAfterBootstrapAuth &&
+            Boolean(assembled.params.auth?.bootstrapToken)
+          ) {
+            // Setup auth authenticated this socket on a temporary bootstrap session.
+            // Retire this generation synchronously before publishHello so readiness
+            // only fires after the client reconnects with the persisted device token.
+            this.protocol.resetReconnectBackoff(250);
+            this.protocol.closeSocket(1012, "bootstrap auth redeemed");
+            return;
+          }
           if (reconnectWithCurrentNodeProtocol) {
             // A v4 Gateway accepted the exact-v3 probe as a legacy session. Reconnect
             // before reporting readiness so node capabilities are not silently filtered.

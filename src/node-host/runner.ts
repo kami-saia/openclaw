@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import type { CloudflareAccessCredentials } from "../../packages/gateway-client/src/cloudflare-access.js";
+import { gatewayOriginScope } from "../../packages/gateway-client/src/gateway-origin-scope.js";
 import { startGatewayClientWhenEventLoopReady } from "../../packages/gateway-client/src/readiness.js";
 import {
   GATEWAY_CLIENT_MODES,
@@ -13,6 +14,7 @@ import { copyConfigResolutionFactsExcept } from "../config/resolution-facts.js";
 import { GatewayClientRequestError } from "../gateway/client.js";
 import { resolveGatewayCredentialsWithSecretInputs } from "../gateway/credentials-secret-inputs.js";
 import { resolveExplicitGatewayAuth } from "../gateway/credentials.js";
+import * as deviceAuthStore from "../infra/device-auth-store.js";
 import {
   loadDeviceIdentityIfPresentAsync,
   loadOrCreateDeviceIdentityAsync,
@@ -34,7 +36,10 @@ import {
 } from "./config.js";
 import { startNodeHostConnection } from "./connection.js";
 import { canReuseNodeHostDeviceToken } from "./gateway-auth.js";
-import { createNodeHostGatewayCandidateConnection } from "./gateway-candidate-connection.js";
+import {
+  createNodeHostGatewayCandidateConnection,
+  formatGatewayCandidateUrl,
+} from "./gateway-candidate-connection.js";
 import {
   resolveNodeHostCloudflareAccess,
   type NodeHostCloudflareAccessConfig,
@@ -55,6 +60,7 @@ import {
   dialableNodeHostOpenClawIdTarget,
   sameNodeHostOpenClawIdScope,
 } from "./openclaw-id-target.js";
+import { sameNodeHostPairedTunnelPin } from "./paired-tunnel-target.js";
 import { prepareNodeHostRuntime } from "./runtime.js";
 import { ensureNodeHostStateReady } from "./startup-state-readiness.js";
 
@@ -270,6 +276,18 @@ export async function runNodeHost(opts: NodeHostRunOptions): Promise<{ connected
     gatewayBootstrapToken = undefined;
     reuseDeviceTokenOnly = true;
   }
+  // Check previous trusted target BEFORE configureNodeHost writes anything so a new or failed
+  // paired-tunnel pin never inherits a stored device token or ambient password from another Gateway.
+  const previousTrustedGateway = savedConfig?.gateway;
+  const pairedTunnelPinMatchesSaved =
+    plannedGateway.kind === "paired-tunnel" &&
+    previousTrustedGateway?.kind === "paired-tunnel" &&
+    sameNodeHostPairedTunnelPin(previousTrustedGateway.pairedTunnel, plannedGateway.pairedTunnel);
+  const deferPairedTunnelPersistence =
+    plannedGateway.kind === "paired-tunnel" &&
+    Boolean(previousTrustedGateway) &&
+    !pairedTunnelPinMatchesSaved;
+
   const fallbackDisplayName = await getMachineDisplayName();
   const config =
     resumeConfig ??
@@ -277,14 +295,16 @@ export async function runNodeHost(opts: NodeHostRunOptions): Promise<{ connected
       nodeId: opts.nodeId,
       displayName: opts.displayName,
       fallbackDisplayName,
-      gateway: plannedGateway,
+      gateway: deferPairedTunnelPersistence ? previousTrustedGateway! : plannedGateway,
       installedAppsSharing: opts.installedAppsSharing,
       commands: opts.commands,
       allCommands: opts.allCommands,
     }));
   const nodeId = config.nodeId;
   const displayName = config.displayName ?? fallbackDisplayName;
-  const gateway = config.gateway ?? plannedGateway;
+  const gateway = deferPairedTunnelPersistence
+    ? plannedGateway
+    : (config.gateway ?? plannedGateway);
   const gatewayCandidates =
     !resumeConfig && opts.gatewayCandidates?.length
       ? opts.gatewayCandidates.map((candidate, index) =>
@@ -351,13 +371,33 @@ export async function runNodeHost(opts: NodeHostRunOptions): Promise<{ connected
   warnAboutIsolatedDesktop(preparedRuntime.manifest);
   logInfo(`node-host: advertised commands: ${preparedRuntime.manifest.commands.join(", ")}`);
   const deviceIdentity = resumeIdentity ?? (await loadOrCreateDeviceIdentityAsync());
+  const pairedTunnelScope =
+    gateway.kind === "paired-tunnel" && gateway.pairedTunnel
+      ? gatewayOriginScope(formatGatewayCandidateUrl(gateway))
+      : undefined;
+  // Observe the pin-scoped token directly so tunnel peer key and WS auth never disagree
+  // (e.g. after an interrupted first enrollment where the pin was saved before a token existed).
+  const hasPairedTunnelScopedToken = pairedTunnelScope
+    ? Boolean(
+        (
+          await deviceAuthStore.loadOriginDeviceTokenReadOnly({
+            deviceId: deviceIdentity.deviceId,
+            role: "node",
+            gatewayScope: pairedTunnelScope,
+          })
+        )?.token,
+      )
+    : false;
   const { token, password } =
-    gateway.kind === "openclaw-id" || gatewayBootstrapToken || reuseDeviceTokenOnly
+    gateway.kind === "openclaw-id" ||
+    gatewayBootstrapToken ||
+    reuseDeviceTokenOnly ||
+    (gateway.kind === "paired-tunnel" && !opts.gatewayAuthFromEnv)
       ? {}
       : await resolveNodeHostGatewayCredentials({
           config: cfg,
           envOnly: opts.gatewayAuthFromEnv,
-          savedGateway: savedConfig?.gateway,
+          savedGateway: previousTrustedGateway,
           gatewayCandidates,
           deviceId: deviceIdentity.deviceId,
         });
@@ -381,7 +421,7 @@ export async function runNodeHost(opts: NodeHostRunOptions): Promise<{ connected
     });
   };
 
-  const tunnel =
+  const openclawIdTunnel =
     gateway.kind === "openclaw-id" && gateway.openclawId
       ? await import("./openclaw-id-transport.js").then(({ startNodeTunnelTransport }) =>
           startNodeTunnelTransport({
@@ -413,9 +453,29 @@ export async function runNodeHost(opts: NodeHostRunOptions): Promise<{ connected
           }),
         )
       : undefined;
+  const pairedTunnelUseBootstrap =
+    gateway.kind === "paired-tunnel" &&
+    Boolean(gatewayBootstrapToken) &&
+    (opts.preferGatewayBootstrapToken === true || !hasPairedTunnelScopedToken);
+  const pairedTunnel =
+    gateway.kind === "paired-tunnel" && gateway.pairedTunnel
+      ? await import("./paired-tunnel-transport.js").then(({ startNodePairedTunnelTransport }) =>
+          startNodePairedTunnelTransport({
+            target: gateway.pairedTunnel!,
+            deviceIdentity,
+            bootstrapToken: pairedTunnelUseBootstrap ? gatewayBootstrapToken : undefined,
+            contextPath: gateway.contextPath,
+            onTerminal: (error) => {
+              writeStderrLine(error.message);
+              void finish(1);
+            },
+          }),
+        )
+      : undefined;
+  const tunnel = openclawIdTunnel ?? pairedTunnel;
   if (tunnel && gatewayCandidates.length !== 1) {
     await tunnel.close();
-    throw new Error("OpenClaw ID node targets cannot fall back to another transport");
+    throw new Error("Tunnel node targets cannot fall back to another transport");
   }
   let firstHelloReceived = false;
   let stoppedSuccessfully = false;
@@ -424,7 +484,7 @@ export async function runNodeHost(opts: NodeHostRunOptions): Promise<{ connected
     candidateUrls: tunnel ? new Map([[gateway, tunnel.url]]) : undefined,
     cloudflareAccessByCandidate,
     clientOptions: {
-      ...(tunnel
+      ...(openclawIdTunnel
         ? {
             hostDeps: {
               loadDeviceAuthToken: () => null,
@@ -432,10 +492,46 @@ export async function runNodeHost(opts: NodeHostRunOptions): Promise<{ connected
               clearDeviceAuthToken: () => {},
             },
           }
-        : {}),
+        : pairedTunnel && pairedTunnelScope
+          ? {
+              hostDeps: {
+                loadDeviceAuthToken: (params) =>
+                  deviceAuthStore.loadOriginDeviceToken({
+                    ...params,
+                    gatewayScope: pairedTunnelScope,
+                  }),
+                storeDeviceAuthToken: async (params) => {
+                  // Persist strictly under this pinned serverKey scope; fail closed on CAS decline.
+                  const stored = await deviceAuthStore.storeOriginDeviceToken({
+                    ...params,
+                    gatewayScope: pairedTunnelScope,
+                  });
+                  if (!stored) {
+                    throw new Error("paired-tunnel device token write declined");
+                  }
+                  if (params.role === "node" && pairedTunnel.mode() === "bootstrap") {
+                    await pairedTunnel.promoteToDeviceIdentity();
+                  }
+                  return stored;
+                },
+                clearDeviceAuthToken: (params) =>
+                  deviceAuthStore.clearOriginDeviceToken({
+                    ...params,
+                    gatewayScope: pairedTunnelScope,
+                  }),
+              },
+            }
+          : {}),
       token: token || undefined,
-      bootstrapToken: gatewayBootstrapToken,
-      preferBootstrapToken: opts.preferGatewayBootstrapToken,
+      bootstrapToken: pairedTunnel
+        ? pairedTunnelUseBootstrap
+          ? gatewayBootstrapToken
+          : undefined
+        : gatewayBootstrapToken,
+      preferBootstrapToken: pairedTunnel
+        ? pairedTunnelUseBootstrap
+        : opts.preferGatewayBootstrapToken,
+      reconnectAfterBootstrapAuth: pairedTunnel ? pairedTunnelUseBootstrap : undefined,
       password: password || undefined,
       instanceId: nodeId,
       clientName: GATEWAY_CLIENT_NAMES.NODE_HOST,
@@ -494,6 +590,13 @@ export async function runNodeHost(opts: NodeHostRunOptions): Promise<{ connected
       }
     },
     onHelloOk: (hello, url, tlsFingerprint, cloudflareAccess) => {
+      if (pairedTunnel && pairedTunnel.mode() === "bootstrap") {
+        // Defense-in-depth: never report ready while the tunnel is still on the bootstrap peer.
+        return;
+      }
+      if (deferPairedTunnelPersistence) {
+        persistWinningGateway(gateway);
+      }
       firstHelloReceived = true;
       consecutivePermanentGatewayRejections = 0;
       writeStderrLine(

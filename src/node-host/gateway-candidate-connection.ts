@@ -12,6 +12,7 @@ import {
 import { throwIfSettledRejected } from "../infra/error-graph-internal.js";
 import type { ComputerUseCapabilityDescriptor } from "../plugins/computer-use-contract.js";
 import type { NodeHostGatewayConfig } from "./config.js";
+import { formatPairedTunnelScopeUrl } from "./paired-tunnel-target.js";
 
 type GatewayCandidateEvent = Parameters<NonNullable<GatewayClientOptions["onEvent"]>>[0];
 type GatewayCandidateHello = Parameters<NonNullable<GatewayClientOptions["onHelloOk"]>>[0];
@@ -52,6 +53,12 @@ export function formatGatewayCandidateUrl(gateway: NodeHostGatewayConfig): strin
       throw new Error("OpenClaw ID node target is missing");
     }
     return `openclaw-id://${gateway.openclawId.pin.claw_id}`;
+  }
+  if (gateway.kind === "paired-tunnel") {
+    if (!gateway.pairedTunnel) {
+      throw new Error("Paired-tunnel node target is missing");
+    }
+    return formatPairedTunnelScopeUrl(gateway.pairedTunnel, gateway.contextPath);
   }
   const host = gateway.host ?? "127.0.0.1";
   const urlHost =
