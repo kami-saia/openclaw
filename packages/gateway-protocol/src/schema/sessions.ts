@@ -28,8 +28,12 @@ export * from "./sessions-provider-review.js";
 export {
   SessionsListParamsSchema,
   SessionsSubscribeParamsSchema,
+  SessionsEventsQuietParamsSchema,
+  SessionsEventsQuietResultSchema,
   SessionOwnerSessionCountSchema,
   type SessionsListParams,
+  type SessionsEventsQuietParams,
+  type SessionsEventsQuietResult,
   type SessionOwnerSessionCount,
 } from "./sessions-list.js";
 export {

@@ -43,6 +43,10 @@ export const validateSessionsSubscribeParams = createProtocolValidator(
   Checks.isSessionsSubscribeParams,
   checkSessionListOptions,
 );
+export const validateSessionsEventsQuietParams = createProtocolValidator(
+  S.SessionsEventsQuietParamsSchema,
+  Checks.isSessionsEventsQuietParams,
+);
 export const validateSessionCatalogShareRoute = createProtocolValidator(
   S.SessionCatalogShareRouteSchema,
   Checks.isSessionCatalogShareRoute,

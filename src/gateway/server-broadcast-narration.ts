@@ -155,7 +155,7 @@ export function createGatewayNarrationDelivery(params: {
   const flush = (client: GatewayWsClient, state: NarrationState) => {
     const pending = state.pending;
     cancelPending(state);
-    if (!pending || !params.clients.has(client)) {
+    if (!pending || !params.clients.has(client) || client.quiet === true) {
       return;
     }
     const { payload, projection, sessionKeys, opts } = pending;

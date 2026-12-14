@@ -47,7 +47,9 @@ export const CORE_GATEWAY_METHOD_SPECS_APPENDED = [
   ["chat.videoUpload", "chat", "operator.write", "2026.12", OWN_SESSION_WRITE],
   // FORK: tts.stream mints one-off streaming voice URLs for node voice.play.
   // The handler lives in server-methods/tts.ts; without this row the registry
-  // skips it and dispatch reports `unknown method: tts.stream`. Keep it LAST:
-  // the advertised order is a frozen prefix for clients keyed off its index.
+  // skips it and dispatch reports `unknown method: tts.stream`. Preserve its index;
+  // append new rows below: the advertised order is a frozen prefix for clients keyed off its index.
   ["tts.stream", "tts", "operator.write", "2026.9"],
+  // FORK: per-connection screen-off quiet mode suppresses non-essential events on this socket.
+  ["sessions.events.quiet", "sessions-subscriptions", "operator.read", "2026.12"],
 ] as const satisfies readonly CoreGatewayMethodSpecRow[];

@@ -123,6 +123,18 @@ export const SessionsSubscribeParamsSchema = closedObject({
   includeMessageBodies: Type.Optional(Type.Boolean()),
 });
 
+/** Toggle per-connection screen-off quiet mode to suppress non-essential event fanout. */
+export const SessionsEventsQuietParamsSchema = closedObject({
+  quiet: Type.Boolean(),
+});
+
+export const SessionsEventsQuietResultSchema = closedObject({
+  quiet: Type.Boolean(),
+});
+
+export type SessionsEventsQuietParams = Static<typeof SessionsEventsQuietParamsSchema>;
+export type SessionsEventsQuietResult = Static<typeof SessionsEventsQuietResultSchema>;
+
 /** One canonical profile owner with at least one visible, matching unarchived session. */
 export const SessionOwnerSessionCountSchema = closedObject({
   profileId: NonEmptyString,

@@ -63,6 +63,8 @@ export type GatewayWsClient = PluginNodeCapabilityClient & {
   presenceSnapshot?: PresenceDeliverySnapshot;
   /** Connection-local override for clients that opt out of roster message bodies. */
   includeSessionMessageBodies?: boolean;
+  /** Connection-local screen-off quiet mode; suppresses non-essential events on this socket only. */
+  quiet?: boolean;
   /** Connection-owned timing facts, reconciled across live peers independently of the TTL cache. */
   personPresence?: { onlineSince: number; lastActivityAt?: number };
   /** Viewer declarations belong to this live connection, independently of the TTL cache. */

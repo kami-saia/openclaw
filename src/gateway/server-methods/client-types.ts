@@ -46,6 +46,7 @@ export type GatewayClient = Pick<
   | "presenceKey"
   | "presenceSnapshot"
   | "includeSessionMessageBodies"
+  | "quiet"
   | "clientIp"
   | "pairedClientId"
   | "authenticatedUserId"

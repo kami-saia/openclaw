@@ -2,6 +2,10 @@
 export {
   SessionsListParamsSchema,
   SessionsSubscribeParamsSchema,
+  SessionsEventsQuietParamsSchema,
+  SessionsEventsQuietResultSchema,
+  type SessionsEventsQuietParams,
+  type SessionsEventsQuietResult,
   SessionCatalogCapabilitiesSchema,
   SessionCatalogDescriptorSchema,
   SessionCatalogPullRequestSummarySchema,

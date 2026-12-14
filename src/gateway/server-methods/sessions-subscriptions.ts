@@ -1,6 +1,7 @@
 import {
   ErrorCodes,
   errorShape,
+  validateSessionsEventsQuietParams,
   validateSessionsMessagesSubscribeParams,
   validateSessionsMessagesUnsubscribeParams,
   validateSessionsSubscribeParams,
@@ -51,6 +52,19 @@ export const sessionSubscriptionHandlers: GatewayRequestHandlers = {
       },
     });
   },
+  "sessions.events.quiet": defineValidatedGatewayHandler(
+    "sessions.events.quiet",
+    validateSessionsEventsQuietParams,
+    ({ params, client, respond }) => {
+      const connId = client?.connId?.trim();
+      if (!client || !connId) {
+        respondError(respond, ErrorCodes.UNAVAILABLE, "session quiet mode unavailable");
+        return;
+      }
+      client.quiet = params.quiet;
+      respond(true, { quiet: params.quiet }, undefined);
+    },
+  ),
   "sessions.viewers.set": defineValidatedGatewayHandler(
     "sessions.viewers.set",
     validateSessionsViewerPresenceSetParams,

@@ -429,6 +429,76 @@ it("reserves a complete queued message and refreshes recipient projection when i
   expect(delivered).toHaveBeenCalledOnce();
 });
 
+it("drops queued live-text appends on quiet drain, recovers with a full snapshot on wake, and delivers terminal final while quiet", () => {
+  type ChatTextPayload = TextPayload & { state: "delta" | "final" };
+  const slow = createBroadcastPeer<ChatTextPayload>("slow-quiet");
+  const fast = createBroadcastPeer<ChatTextPayload>("fast-peer", true);
+  const { broadcast, getBufferedAmount, captureChatHistoryEventSeq } = broadcaster([slow, fast]);
+  const owner = new AbortController();
+  const chatText = (
+    value: string,
+    delta?: string,
+    state: "delta" | "final" = "delta",
+  ): ChatTextPayload => ({
+    sessionKey: "agent:main:stream",
+    state,
+    text: value,
+    ...(delta === undefined ? {} : { delta }),
+  });
+  const chatProjection = {
+    key: "text",
+    delta: (payload: unknown) => {
+      const value = payload as ChatTextPayload;
+      return { sessionKey: value.sessionKey, state: value.state, delta: value.delta };
+    },
+    snapshotBytes: textProjection.snapshotBytes,
+  };
+  const opts = {
+    liveText: {
+      ...coalesced(owner.signal, "text", mergeText).liveText,
+      projection: chatProjection,
+    },
+  };
+
+  // Deliver baseline A to both peers; slow holds its socket write open so B queues.
+  broadcast("chat", chatText("A", "A"), opts);
+  broadcast("chat", chatText("AB", "B"), opts);
+  expect(getBufferedAmount(slow.client.connId)).toBeGreaterThan(0);
+
+  // Enter quiet mode and force a group drain via captureChatHistoryEventSeq: B is dropped and bytes released.
+  slow.client.quiet = true;
+  expect(captureChatHistoryEventSeq(slow.client, owner.signal)).toBe(1);
+  slow.complete();
+  expect(getBufferedAmount(slow.client.connId)).toBe(0);
+  expect(slow.frames.map((f) => f.payload)).toEqual([chatText("A", "A")]);
+
+  // Another delta while quiet is skipped only on slow; fast receives every delta.
+  broadcast("chat", chatText("ABC", "C"), opts);
+  expect(slow.frames).toHaveLength(1);
+
+  // Wake mid-run: next append must recover with the full cumulative snapshot ("ABCD"), not delta-only "D".
+  slow.client.quiet = false;
+  broadcast("chat", chatText("ABCD", "D"), opts);
+  slow.complete();
+  expect(slow.frames.at(-1)?.payload).toEqual(chatText("ABCD", "D"));
+  expect(slow.frames.map((f) => f.seq)).toEqual([1, 2]);
+  expect(fast.frames.map((f) => f.payload)).toEqual([
+    chatText("A", "A"),
+    { sessionKey: "agent:main:stream", state: "delta", delta: "B" },
+    { sessionKey: "agent:main:stream", state: "delta", delta: "C" },
+    { sessionKey: "agent:main:stream", state: "delta", delta: "D" },
+  ]);
+
+  // Re-enter quiet mode: delta E is skipped, then terminal final arrives with contiguous seq 3.
+  slow.client.quiet = true;
+  broadcast("chat", chatText("ABCDE", "E"), opts);
+  broadcast("chat", chatText("ABCDE!", undefined, "final"), { liveText: { group: owner.signal } });
+  slow.complete();
+  expect(slow.frames.at(-1)?.payload).toEqual(chatText("ABCDE!", undefined, "final"));
+  expect(slow.frames.map((f) => f.seq)).toEqual([1, 2, 3]);
+  owner.abort();
+});
+
 it.each([false, true])("budgets sibling bytes (droppable=%s)", (dropIfSlow) => {
   vi.useFakeTimers();
   const delivered = vi.fn();

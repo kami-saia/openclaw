@@ -31,6 +31,7 @@ import { createGatewayNarrationDelivery } from "./server-broadcast-narration.js"
 import {
   hasEventScope,
   isPublicationTransportEventAllowed,
+  isQuietSocketEventAllowed,
   isPlainEventPayload,
   isSessionReadInvalidation,
   isTargetedTranscriptionEvent,
@@ -327,6 +328,9 @@ export function createGatewayBroadcaster(params: {
         continue;
       }
       if (!isPublicationTransportEventAllowed(c, event, payload, opts?.stateVersion)) {
+        continue;
+      }
+      if (c.quiet === true && !isQuietSocketEventAllowed(event, payload)) {
         continue;
       }
       const questionRecipient =

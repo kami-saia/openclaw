@@ -349,3 +349,31 @@ export function isPublicationTransportEventAllowed(
     stateVersion === undefined,
   );
 }
+
+const QUIET_SOCKET_ALLOWED_EVENTS = new Set([
+  "tick",
+  "shutdown",
+  "question.requested",
+  "question.resolved",
+  "exec.approval.requested",
+  "exec.approval.resolved",
+  "plugin.approval.requested",
+  "plugin.approval.resolved",
+  "openclaw.approval.requested",
+  "openclaw.approval.resolved",
+  "device.pair.requested",
+  "device.pair.resolved",
+  "node.pair.requested",
+  "node.pair.resolved",
+]);
+
+/** Allowlist for sockets in screen-off quiet mode; narrows delivery without bypassing auth checks. */
+export function isQuietSocketEventAllowed(event: string, payload: unknown): boolean {
+  if (event === "chat") {
+    if (!isPlainEventPayload(payload)) {
+      return false;
+    }
+    return payload.state === "final" || payload.state === "error" || payload.state === "aborted";
+  }
+  return QUIET_SOCKET_ALLOWED_EVENTS.has(event);
+}
