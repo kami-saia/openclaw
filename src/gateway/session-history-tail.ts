@@ -19,6 +19,7 @@ import {
   projectedHistoryTurnBoundary,
   createPreSessionStartAnnouncePairFilter,
 } from "./chat-display-projection.history.js";
+import { projectChatHistoryTextOnly } from "./chat-history-text-only.js";
 import type { CurrentUserProfileDisplayResolver } from "./current-user-profile-display.js";
 import type {
   SessionTranscriptPageReader,
@@ -42,6 +43,8 @@ export function resolveCursorSeq(cursor: string | undefined): number | undefined
   const value = Number(normalized);
   return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
+
+export { resolveChatHistoryPageStart };
 
 export function buildPaginatedSessionHistory(params: {
   messages: SessionHistoryMessage[];
@@ -320,6 +323,8 @@ async function readIncrementalChatHistoryTailAttempt(params: {
   offset?: number;
   beforeSeq?: number;
   preserveProjectionContext?: boolean;
+  /** FORK: apply textOnly display filter before page-fill tally and byte-limit checks. */
+  textOnly?: boolean;
   isPageFull?: (
     projection: Pick<
       ReturnType<typeof projectChatDisplayMessagesWithState>,
@@ -442,14 +447,22 @@ async function readIncrementalChatHistoryTailAttempt(params: {
         (message) => (readSequence(message) ?? Infinity) <= (newestPageSeq ?? -1),
       );
     }
+    const visibleProjection = params.textOnly
+      ? {
+          ...projection,
+          messages: projectChatHistoryTextOnly(projection.messages),
+          activity: [],
+        }
+      : projection;
     const start = resolveChatHistoryPageStart(
-      projection.messages,
+      visibleProjection.messages,
       params.max,
       undefined,
       readSequence,
     );
-    const projected = start > 0 ? projection.messages.slice(start) : projection.messages;
-    return { filteredRawMessages, projected, projection };
+    const projected =
+      start > 0 ? visibleProjection.messages.slice(start) : visibleProjection.messages;
+    return { filteredRawMessages, projected, projection: visibleProjection };
   };
   const projectWindow = async () => {
     const result = project();

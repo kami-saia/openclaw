@@ -554,18 +554,29 @@ describe("chat.history cursor catch-up", () => {
         { type: "toolCall", id: `only${turn}`, name: "exec", arguments: {} },
       ]);
       if (turn === 2) {
-        // Eight tool-only rows guarantee at least one raw page with nothing renderable.
-        for (let burst = 0; burst < 4; burst++) {
-          push(`bc${burst}`, "assistant", [
+        // 70 hidden tool/thinking rows at an interior boundary (>60 raw rows).
+        for (let burst = 0; burst < 35; burst++) {
+          push("ibc" + burst, "assistant", [
             { type: "thinking", thinking: "private plan" },
-            { type: "toolCall", id: `burst${burst}`, name: "exec", arguments: {} },
+            { type: "toolCall", id: "iburst" + burst, name: "exec", arguments: {} },
           ]);
-          push(`br${burst}`, "toolResult", [{ type: "text", text: "y".repeat(500) }], {
-            toolCallId: `burst${burst}`,
+          push("ibr" + burst, "toolResult", [{ type: "text", text: "y".repeat(200) }], {
+            toolCallId: "iburst" + burst,
             toolName: "exec",
           });
         }
       }
+    }
+    // 70 hidden tool/thinking rows at the transcript tail (>60 raw rows).
+    for (let burst = 0; burst < 35; burst++) {
+      push("tbc" + burst, "assistant", [
+        { type: "thinking", thinking: "private plan" },
+        { type: "toolCall", id: "tburst" + burst, name: "exec", arguments: {} },
+      ]);
+      push("tbr" + burst, "toolResult", [{ type: "text", text: "z".repeat(200) }], {
+        toolCallId: "tburst" + burst,
+        toolName: "exec",
+      });
     }
     const { context } = await createCursorSession(events);
 
@@ -582,21 +593,14 @@ describe("chat.history cursor catch-up", () => {
     expect(serialized).not.toContain("toolCall");
     expect(serialized).not.toContain("xxxxxxxxxx");
     expect(lean.payload).not.toHaveProperty("activity");
-    expect(lean.payload?.messages).toMatchObject([
-      { role: "user", __openclaw: { id: "u5" } },
-      {
-        role: "assistant",
-        content: [{ type: "text", text: "answer 5" }],
-        __openclaw: { id: "a5" },
-      },
-    ]);
+    // Scans past >60 hidden tail rows to return a full 4-message visible page.
+    expect(messageIds(lean.payload?.messages ?? [])).toEqual(["u4", "a4", "u5", "a5"]);
 
-    // Walk the raw transcript to the beginning: cursors advance even when a page is all tools.
+    // Walk older pages across the >60-row interior tool burst: every page is full with zero gaps/dups.
     const seen = messageIds(lean.payload?.messages ?? []);
     const cursors = new Set<string>();
-    let emptyPages = 0;
     let cursor = lean.payload?.olderCursor;
-    for (let hop = 0; cursor && hop < 40; hop++) {
+    for (let hop = 0; cursor && hop < 20; hop++) {
       expect(cursors.has(cursor)).toBe(false);
       cursors.add(cursor);
       const older = await callChat<{ messages: unknown[]; olderCursor?: string }>(
@@ -608,15 +612,11 @@ describe("chat.history cursor catch-up", () => {
       expect(older.payload).not.toHaveProperty("inFlightRun");
       expect(older.payload).not.toHaveProperty("activity");
       expect(JSON.stringify(older.payload?.messages)).not.toContain("toolCall");
-      if ((older.payload?.messages ?? []).length === 0) {
-        emptyPages++;
-        expect(older.payload?.olderCursor).toEqual(expect.any(String));
-      }
+      expect((older.payload?.messages ?? []).length).toBe(4);
       seen.unshift(...messageIds(older.payload?.messages ?? []));
       cursor = older.payload?.olderCursor;
     }
     expect(cursor).toBeUndefined();
-    expect(emptyPages).toBeGreaterThan(0);
     expect(seen).toEqual(["u0", "a0", "u1", "a1", "u2", "a2", "u3", "a3", "u4", "a4", "u5", "a5"]);
   });
 
