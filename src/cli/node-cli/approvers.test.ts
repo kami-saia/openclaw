@@ -5,7 +5,7 @@ import { formatApproverPairingUri, registerNodeApproversCli } from "./approvers.
 const mocks = vi.hoisted(() => ({
   defaultRuntime: { log: vi.fn(), error: vi.fn(), exit: vi.fn() },
   writeRuntimeJson: vi.fn(),
-  loadNodeHostConfig: vi.fn(async () => ({ nodeId: "node-a" })),
+  loadApproverNodeId: vi.fn(async () => "node-a" as string | undefined),
   listNodeApprovers: vi.fn(),
   addNodeApprover: vi.fn(),
   removeNodeApprover: vi.fn(),
@@ -20,7 +20,9 @@ vi.mock("../../runtime.js", () => ({
   writeRuntimeJson: mocks.writeRuntimeJson,
 }));
 // mock-isolation: Node identity is a fixture, never the operator's saved node.
-vi.mock("../../node-host/config.js", () => ({ loadNodeHostConfig: mocks.loadNodeHostConfig }));
+vi.mock("../../node-host/approver-node-id.js", () => ({
+  loadApproverNodeId: mocks.loadApproverNodeId,
+}));
 // mock-isolation: Store behaviour is covered by node-approvers.test.ts against the real worker.
 vi.mock("../../node-host/node-approvers.js", () => mocks);
 // mock-isolation: QR rendering is covered by qr-terminal tests.
@@ -94,7 +96,7 @@ it.each([
 });
 
 it("pair refuses before a node identity exists", async () => {
-  mocks.loadNodeHostConfig.mockResolvedValueOnce(null as never);
+  mocks.loadApproverNodeId.mockResolvedValueOnce(undefined);
   await expect(run("pair")).rejects.toThrow("no node host identity");
   expect(mocks.beginNodeApproverPairing).not.toHaveBeenCalled();
 });
