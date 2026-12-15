@@ -7,6 +7,8 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { createFileOps } from "../../../../packages/agent-core/src/harness/compaction/file-operations.js";
 import type { AgentMessage } from "../../../../packages/agent-core/src/types.js";
+import { convertMessages } from "../../../../packages/ai/src/openai-completions-messages.js";
+import { resolveOpenAICompletionsCompat } from "../../../../packages/ai/src/transports/openai-completions-compat.js";
 import { estimateMessageTokenPressure } from "../context-token-pressure.js";
 import type { SessionEntry } from "../session-manager-types.js";
 import {
@@ -571,12 +573,28 @@ describe("checkpoint compaction", () => {
         parentId: "e0",
         timestamp: "2026-01-01T00:00:00.000Z",
         message: {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "call-1", name: "browser", arguments: {} }],
+          api: "anthropic-messages",
+          provider: "fixture",
+          model: "fixture",
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+          stopReason: "toolUse",
+          timestamp: 2,
+        },
+      },
+      {
+        type: "message",
+        id: "e2",
+        parentId: "e1",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        message: {
           role: "toolResult",
           toolCallId: "call-1",
           toolName: "browser",
           content: [image],
           isError: false,
-          timestamp: 2,
+          timestamp: 3,
         },
       },
     ] as SessionEntry[];
@@ -617,8 +635,10 @@ describe("checkpoint compaction", () => {
         { type: "text", text: "[image omitted, message e0]" },
       ],
     });
-    expect(sent[1]).toMatchObject({
-      content: [{ type: "text", text: "[image omitted, message e1]" }],
+    expect(sent[1]).toMatchObject({ role: "assistant" });
+    expect(sent[2]).toMatchObject({
+      role: "toolResult",
+      content: [{ type: "text", text: "[image omitted, message e2]" }],
     });
   });
 
@@ -646,6 +666,501 @@ describe("checkpoint compaction", () => {
 
     await expect(run({ cold })).rejects.toThrow(/no room for history/u);
     expect(streamFn).not.toHaveBeenCalled();
+  });
+
+  it("repairs interleaved delivery rows before openai-completions serialization (10 synchronous message calls)", async () => {
+    const geminiModel = {
+      id: "gemini-4-carbon",
+      name: "Gemini 4 Carbon",
+      api: "openai-completions",
+      provider: "github-copilot",
+      baseUrl: "https://api.enterprise.githubcopilot.com",
+      reasoning: true,
+      input: ["text", "image"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 1_000_000,
+      maxTokens: 65_536,
+    } as Model<"openai-completions">;
+    const compat = resolveOpenAICompletionsCompat(geminiModel);
+    const declaredTools = [
+      { name: "message", description: "Send message", parameters: { type: "object" } },
+    ];
+
+    const entries: SessionEntry[] = [];
+    let parentId: string | null = null;
+    const push = (id: string, message: AgentMessage) => {
+      entries.push({
+        type: "message",
+        id,
+        parentId,
+        timestamp: "2026-12-15T12:00:00.000Z",
+        message,
+      } as SessionEntry);
+      parentId = id;
+    };
+    push("u-start", { role: "user", content: "Post updates.", timestamp: 1 });
+    for (let i = 0; i < 10; i += 1) {
+      const callId = "call_msg_" + String(i);
+      const baseTs = 10 + i * 10;
+      push("a-call-" + String(i), {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: callId,
+            name: "message",
+            arguments: { action: "send", message: "Update " + String(i) },
+          },
+        ],
+        api: geminiModel.api,
+        provider: geminiModel.provider,
+        model: geminiModel.id,
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+        stopReason: "toolUse",
+        timestamp: baseTs,
+      } as AssistantMessage);
+      push("a-delivery-" + String(i), {
+        role: "assistant",
+        content: [{ type: "text", text: "Delivered visible update " + String(i) }],
+        api: geminiModel.api,
+        provider: geminiModel.provider,
+        model: geminiModel.id,
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+        stopReason: "stop",
+        timestamp: baseTs + 1,
+      } as AssistantMessage);
+      push("t-result-" + String(i), {
+        role: "toolResult",
+        toolCallId: callId,
+        toolName: "message",
+        content: [{ type: "text", text: "Sent visible reply " + String(i) + "." }],
+        isError: false,
+        timestamp: baseTs + 2,
+      });
+    }
+
+    // First prove raw unrepaired history causes openai-completions to emit 20 tool responses for 10 calls.
+    const rawMessages = entries.map((e) => (e as { message: AgentMessage }).message);
+    const rawWire = convertMessages(
+      geminiModel,
+      { messages: rawMessages as never, tools: declaredTools as never },
+      compat,
+      { declaredToolNames: new Set(["message"]) },
+    );
+    expect(rawWire.filter((m) => m.role === "tool")).toHaveLength(20);
+
+    let capturedContext: { messages: unknown[]; tools?: unknown[] } | undefined;
+    const streamFn: StreamFn = (model, context) => {
+      capturedContext = { messages: context.messages as unknown[], tools: context.tools };
+      const stream = createAssistantMessageEventStream();
+      const message = {
+        role: "assistant",
+        content: [{ type: "text", text: checkpointText() }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+        stopReason: "stop",
+        timestamp: 999,
+      } as AssistantMessage;
+      stream.push({ type: "done", reason: "stop", message });
+      stream.end(message);
+      return stream;
+    };
+
+    const cold = createColdCheckpointRequest({
+      pathEntries: entries,
+      model: geminiModel,
+      streamFn,
+      convertToLlm: (messages) => messages as never,
+      systemPrompt: "",
+      tools: declaredTools as never,
+      options: {},
+      promptTokens: 200_000,
+    });
+    await run({ cold });
+
+    expect(capturedContext).toBeDefined();
+    const wire = convertMessages(
+      geminiModel,
+      { messages: capturedContext!.messages as never, tools: declaredTools as never },
+      compat,
+      { declaredToolNames: new Set(["message"]) },
+    );
+    const callTurns = wire
+      .map((m, idx) => ({ m, idx }))
+      .filter(
+        ({ m }) => m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length > 0,
+      );
+    const toolTurns = wire.filter((m) => m.role === "tool");
+    const deliveryTurns = wire.filter(
+      (m) =>
+        m.role === "assistant" &&
+        typeof m.content === "string" &&
+        m.content.startsWith("Delivered visible update "),
+    );
+    expect(callTurns).toHaveLength(10);
+    expect(toolTurns).toHaveLength(10);
+    expect(deliveryTurns).toHaveLength(10);
+    for (let i = 0; i < 10; i += 1) {
+      const { m: callMsg, idx } = callTurns[i]!;
+      const next = wire[idx + 1];
+      expect(next?.role).toBe("tool");
+      expect(next?.role === "tool" ? next.tool_call_id : undefined).toBe(
+        callMsg.role === "assistant" ? callMsg.tool_calls?.[0]?.id : undefined,
+      );
+      expect(next?.role === "tool" ? String(next.content) : "").toContain(
+        "Sent visible reply " + String(i) + ".",
+      );
+    }
+  });
+
+  it("preserves exact entry provenance across repeated call IDs, name normalization, and front fitting", async () => {
+    const model = { api: "openai-completions", provider: "fixture", id: "fixture" } as Model;
+    const bigPayload = "X".repeat(2_000);
+    const entries: SessionEntry[] = [
+      {
+        type: "message",
+        id: "u0",
+        parentId: null,
+        timestamp: "2026-12-15T12:00:00.000Z",
+        message: { role: "user", content: "Old ask: " + "Q".repeat(2_000), timestamp: 1 },
+      },
+      {
+        type: "message",
+        id: "a-old",
+        parentId: "u0",
+        timestamp: "2026-12-15T12:00:01.000Z",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "text", text: "P".repeat(4_000) },
+            { type: "toolCall", id: "dup-id", name: "read", arguments: {} },
+          ],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+          stopReason: "toolUse",
+          timestamp: 2,
+        },
+      },
+      {
+        type: "message",
+        id: "t-old",
+        parentId: "a-old",
+        timestamp: "2026-12-15T12:00:02.000Z",
+        message: {
+          role: "toolResult",
+          toolCallId: "dup-id",
+          toolName: "read",
+          content: [{ type: "text", text: bigPayload }],
+          isError: false,
+          timestamp: 3,
+        },
+      },
+      {
+        type: "message",
+        id: "a-multi",
+        parentId: "t-old",
+        timestamp: "2026-12-15T12:00:03.000Z",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "toolCall", id: "dup-id", name: "fetch_a", arguments: {} },
+            { type: "toolCall", id: "dup-id", name: "fetch_b", arguments: {} },
+          ],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+          stopReason: "toolUse",
+          timestamp: 4,
+        },
+      },
+      {
+        type: "message",
+        id: "a-delivery",
+        parentId: "a-multi",
+        timestamp: "2026-12-15T12:00:04.000Z",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Multi delivery preserved." }],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+          stopReason: "stop",
+          timestamp: 5,
+        },
+      },
+      {
+        type: "message",
+        id: "t-multi-1",
+        parentId: "a-delivery",
+        timestamp: "2026-12-15T12:00:05.000Z",
+        message: {
+          role: "toolResult",
+          toolCallId: "dup-id",
+          toolName: "",
+          content: [{ type: "text", text: bigPayload }],
+          isError: false,
+          timestamp: 6,
+        },
+      },
+      {
+        type: "message",
+        id: "t-multi-2",
+        parentId: "t-multi-1",
+        timestamp: "2026-12-15T12:00:06.000Z",
+        message: {
+          role: "toolResult",
+          toolCallId: "dup-id",
+          toolName: "fetch_b",
+          content: [{ type: "text", text: bigPayload }],
+          isError: false,
+          timestamp: 7,
+        },
+      },
+      {
+        type: "message",
+        id: "u-final",
+        parentId: "t-multi-2",
+        timestamp: "2026-12-15T12:00:07.000Z",
+        message: { role: "user", content: "Wrap up.", timestamp: 8 },
+      },
+    ] as SessionEntry[];
+
+    let sent: AgentMessage[] = [];
+    const streamFn: StreamFn = (m, context) => {
+      sent = context.messages as AgentMessage[];
+      const stream = createAssistantMessageEventStream();
+      const message = {
+        role: "assistant",
+        content: [{ type: "text", text: checkpointText() }],
+        api: m.api,
+        provider: m.provider,
+        model: m.id,
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+        stopReason: "stop",
+        timestamp: 99,
+      } as AssistantMessage;
+      stream.push({ type: "done", reason: "stop", message });
+      stream.end(message);
+      return stream;
+    };
+
+    const promptTokens = 1_600;
+    const cold = createColdCheckpointRequest({
+      pathEntries: entries,
+      model,
+      streamFn,
+      convertToLlm: (messages) => messages as never,
+      systemPrompt: "",
+      options: {},
+      promptTokens,
+    });
+    await run({ cold });
+
+    const historySent = sent.slice(0, -1);
+    const totalTokens = sent.reduce((sum, m) => sum + estimateMessageTokenPressure(m), 0);
+    expect(totalTokens).toBeLessThanOrEqual(promptTokens);
+    expect(historySent[0]?.role).toBe("user");
+    expect(historySent[1]?.role).toBe("assistant");
+    expect(historySent[2]).toMatchObject({
+      role: "toolResult",
+      toolName: "fetch_a",
+      content: [{ type: "text", text: "[tool result omitted: fetch_a, message t-multi-1]" }],
+    });
+    expect(historySent[3]).toMatchObject({
+      role: "toolResult",
+      toolName: "fetch_b",
+      content: [{ type: "text", text: "[tool result omitted: fetch_b, message t-multi-2]" }],
+    });
+    expect(historySent[4]).toMatchObject({
+      role: "assistant",
+      content: [{ type: "text", text: "Multi delivery preserved." }],
+    });
+
+    // Subcase B: force fitting past the interleaved multi-call frame itself -> zero orphan toolResults,
+    // delivery assistant survives behind one lead user marker within budget.
+    const entriesCutMulti: SessionEntry[] = [];
+    for (const entry of entries) {
+      if (entry.id === "a-multi" && entry.type === "message") {
+        entriesCutMulti.push({
+          ...entry,
+          message: {
+            ...entry.message,
+            content: [
+              { type: "text", text: "M".repeat(4_000) },
+              ...(Array.isArray(entry.message.content) ? entry.message.content : []),
+            ],
+          },
+        } as SessionEntry);
+      } else {
+        entriesCutMulti.push(entry);
+      }
+    }
+    sent = [];
+    const tightBudget = 1_100;
+    const tightCold = createColdCheckpointRequest({
+      pathEntries: entriesCutMulti,
+      model,
+      streamFn,
+      convertToLlm: (messages) => messages as never,
+      systemPrompt: "",
+      options: {},
+      promptTokens: tightBudget,
+    });
+    await run({ cold: tightCold });
+    const tightHistory = sent.slice(0, -1);
+    const tightTokens = sent.reduce((sum, m) => sum + estimateMessageTokenPressure(m), 0);
+    expect(tightTokens).toBeLessThanOrEqual(tightBudget);
+    expect(tightHistory.filter((m) => m.role === "toolResult")).toHaveLength(0);
+    expect(tightHistory[0]?.role).toBe("user");
+    expect(tightHistory[1]).toMatchObject({
+      role: "assistant",
+      content: [{ type: "text", text: "Multi delivery preserved." }],
+    });
+    expect(tightHistory[2]).toMatchObject({ role: "user", content: "Wrap up." });
+  });
+
+  it("rejects orphan-only and failed-call-only history before streamFn, and synthesizes one unstubbed result for a trailing unpaired call", async () => {
+    const model = { api: "openai-completions", provider: "fixture", id: "fixture" } as Model;
+    const streamSpy = vi.fn<StreamFn>();
+
+    const orphanOnly = createColdCheckpointRequest({
+      pathEntries: [
+        {
+          type: "message",
+          id: "orphan-1",
+          parentId: null,
+          timestamp: "2026-12-15T12:00:00.000Z",
+          message: {
+            role: "toolResult",
+            toolCallId: "missing-call",
+            toolName: "exec",
+            content: [{ type: "text", text: "orphan output" }],
+            isError: false,
+            timestamp: 1,
+          },
+        },
+      ] as SessionEntry[],
+      model,
+      streamFn: streamSpy,
+      convertToLlm: (messages) => messages as never,
+      systemPrompt: "",
+      options: {},
+      promptTokens: 50_000,
+    });
+    await expect(run({ cold: orphanOnly })).rejects.toThrow(/no room for history/u);
+    expect(streamSpy).not.toHaveBeenCalled();
+
+    const failedOnly = createColdCheckpointRequest({
+      pathEntries: [
+        {
+          type: "message",
+          id: "err-a",
+          parentId: null,
+          timestamp: "2026-12-15T12:00:00.000Z",
+          message: {
+            role: "assistant",
+            content: [{ type: "toolCall", id: "err-call", name: "exec", arguments: {} }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+            stopReason: "error",
+            timestamp: 1,
+          },
+        },
+        {
+          type: "message",
+          id: "err-t",
+          parentId: "err-a",
+          timestamp: "2026-12-15T12:00:01.000Z",
+          message: {
+            role: "toolResult",
+            toolCallId: "err-call",
+            toolName: "exec",
+            content: [{ type: "text", text: "err output" }],
+            isError: true,
+            timestamp: 2,
+          },
+        },
+      ] as SessionEntry[],
+      model,
+      streamFn: streamSpy,
+      convertToLlm: (messages) => messages as never,
+      systemPrompt: "",
+      options: {},
+      promptTokens: 50_000,
+    });
+    await expect(run({ cold: failedOnly })).rejects.toThrow(/no room for history/u);
+    expect(streamSpy).not.toHaveBeenCalled();
+
+    let sent: AgentMessage[] = [];
+    const trailingEntries: SessionEntry[] = [
+      {
+        type: "message",
+        id: "u1",
+        parentId: null,
+        timestamp: "2026-12-15T12:00:00.000Z",
+        message: { role: "user", content: "Run check", timestamp: 1 },
+      },
+      {
+        type: "message",
+        id: "a-unpaired",
+        parentId: "u1",
+        timestamp: "2026-12-15T12:00:01.000Z",
+        message: {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "call-dangling", name: "exec", arguments: {} }],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+          stopReason: "toolUse",
+          timestamp: 2,
+        },
+      },
+    ] as SessionEntry[];
+    const promptTokens = 2_000;
+    const trailingCold = createColdCheckpointRequest({
+      pathEntries: trailingEntries,
+      model,
+      streamFn: (m, context) => {
+        sent = context.messages as AgentMessage[];
+        const stream = createAssistantMessageEventStream();
+        const message = {
+          role: "assistant",
+          content: [{ type: "text", text: checkpointText() }],
+          api: m.api,
+          provider: m.provider,
+          model: m.id,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+          stopReason: "stop",
+          timestamp: 99,
+        } as AssistantMessage;
+        stream.push({ type: "done", reason: "stop", message });
+        stream.end(message);
+        return stream;
+      },
+      convertToLlm: (messages) => messages as never,
+      systemPrompt: "",
+      options: {},
+      promptTokens,
+    });
+    await run({ cold: trailingCold });
+
+    const historySent = sent.slice(0, -1);
+    const totalTokens = sent.reduce((sum, m) => sum + estimateMessageTokenPressure(m), 0);
+    expect(totalTokens).toBeLessThanOrEqual(promptTokens);
+    const toolResults = historySent.filter((m) => m.role === "toolResult");
+    expect(toolResults).toHaveLength(1);
+    expect(toolResults[0]).toMatchObject({ role: "toolResult", toolCallId: "call-dangling" });
+    expect(JSON.stringify(toolResults[0])).not.toContain("tool result omitted");
+    expect(JSON.stringify(toolResults[0])).not.toContain("undefined");
   });
 });
 

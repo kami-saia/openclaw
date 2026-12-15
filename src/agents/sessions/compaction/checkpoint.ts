@@ -1,3 +1,4 @@
+import { isOpenAIResponsesApi } from "@openclaw/ai/transports";
 import type {
   AssistantMessage,
   Message,
@@ -24,6 +25,7 @@ import {
 import { consumeAgentCoreStream } from "../../../../packages/agent-core/src/runtime-deps.js";
 import type { AgentMessage } from "../../../../packages/agent-core/src/types.js";
 import { formatErrorMessage } from "../../../infra/errors.js";
+import { sanitizeToolUseResultPairingForModel } from "../../session-transcript-repair.js";
 import { estimateMessageTokenPressure } from "../context-token-pressure.js";
 import type { SessionEntry } from "../session-manager-types.js";
 
@@ -451,8 +453,11 @@ const EARLIER_OMITTED = "[Earlier messages omitted.]";
  * assistant reply (a kept tail that begins mid-turn after an earlier compaction, or a cut
  * inside a turn) gets one short user line in front of it.
  */
+const COLD_HISTORY_ENTRY_ID = Symbol("coldHistoryEntryId");
+type TaggedColdMessage = AgentMessage & { [COLD_HISTORY_ENTRY_ID]?: string };
+
 export function fitColdHistory(
-  history: readonly { id: string; message: AgentMessage }[],
+  history: readonly { id?: string; message: AgentMessage }[],
   maxTokens: number,
 ): { messages: AgentMessage[]; dropped: boolean } {
   const messages = history.map(({ message }) => message);
@@ -462,7 +467,7 @@ export function fitColdHistory(
   );
   for (let index = 0; index < history.length && tokens > maxTokens; index += 1) {
     const { id, message } = history[index]!;
-    if (message.role !== "toolResult") {
+    if (message.role !== "toolResult" || id === undefined) {
       continue;
     }
     const stub: AgentMessage = {
@@ -537,7 +542,7 @@ export function createColdCheckpointRequest(params: {
   promptTokens: number;
   onResponse?: (response: AssistantMessage) => void;
 }): CheckpointRequest {
-  const history = Array.from(iterateSessionContextEntries(params.pathEntries)).flatMap(
+  const rawHistory = Array.from(iterateSessionContextEntries(params.pathEntries)).flatMap(
     (selected) => {
       const message = projectSessionContextMessage(selected);
       return message && message.role !== "compactionSummary"
@@ -545,6 +550,28 @@ export function createColdCheckpointRequest(params: {
         : [];
     },
   );
+  // Repair tool_use/tool_result pairing once before fitting so interleaved delivery rows
+  // (e.g. message-tool sends persisted before their toolResult) cannot leave unpaired calls
+  // or trigger synthetic duplicate responses in strict transports (Gemini/Anthropic), while
+  // preserving exact transcript entry IDs on real tool results across any clone.
+  const repairedMessages = sanitizeToolUseResultPairingForModel(
+    rawHistory.map(({ id, message }) =>
+      message.role === "toolResult"
+        ? ({ ...message, [COLD_HISTORY_ENTRY_ID]: id } as TaggedColdMessage)
+        : message,
+    ),
+    isOpenAIResponsesApi(params.model.api),
+  );
+  const history = repairedMessages.map((message) => {
+    const tagged = message as TaggedColdMessage;
+    const id = tagged[COLD_HISTORY_ENTRY_ID];
+    if (id === undefined) {
+      return { message };
+    }
+    const clean = { ...tagged };
+    delete clean[COLD_HISTORY_ENTRY_ID];
+    return { id, message: clean };
+  });
   return async (instruction, signal, onProgress) => {
     const request: AgentMessage = {
       role: "user",
@@ -556,7 +583,9 @@ export function createColdCheckpointRequest(params: {
       params.promptTokens - estimateMessageTokenPressure(request),
     );
     // A checkpoint written from no history would replace the conversation with nothing.
-    if (messages.length === 0 && history.length > 0) {
+    // Compare against the original raw history count so orphan-only or failed-call-only
+    // branches also reject before invoking streamFn.
+    if (messages.length === 0 && rawHistory.length > 0) {
       throw new Error(
         "the system prompt, tools and checkpoint instruction leave no room for history in the context window",
       );
