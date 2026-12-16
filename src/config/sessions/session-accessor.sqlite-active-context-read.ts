@@ -427,15 +427,25 @@ export function createSessionTranscriptActiveContextReader(
                 .where((eb) =>
                   eb.or([
                     eb("active.context_eligible", "=", 0),
-                    eb(
-                      "active.event_seq",
-                      "not in",
-                      db
-                        .selectFrom("transcript_event_identities")
-                        .select("seq")
-                        .where("session_id", "=", projection.resolved.sessionId)
-                        .where("event_type", "not in", ["custom", "reset", "branch_summary"]),
-                    ),
+                    projection.hasUnindexedPrefix
+                      ? eb(
+                          "active.event_seq",
+                          "not in",
+                          db
+                            .selectFrom("transcript_event_identities")
+                            .select("seq")
+                            .where("session_id", "=", projection.resolved.sessionId)
+                            .where("event_type", "not in", ["custom", "reset", "branch_summary"]),
+                        )
+                      : eb(
+                          "active.event_seq",
+                          "in",
+                          db
+                            .selectFrom("transcript_event_identities")
+                            .select("seq")
+                            .where("session_id", "=", projection.resolved.sessionId)
+                            .where("event_type", "in", ["custom", "reset", "branch_summary"]),
+                        ),
                   ]),
                 )
                 .$if(fence !== undefined, (query) =>
