@@ -26,10 +26,15 @@ import type { ToolOutcomeObservation } from "../../tool-outcome-observation.js";
 import { createUncheckedFileChanges } from "../../unchecked-file-changes.js";
 import { clearTestEmbeddedRun as clearActiveEmbeddedRun } from "../runs.test-support.js";
 import { prepareCatalogExecutor } from "./attempt-stream-prepare.test-support.js";
+import type { EmbeddedRunAttemptInternalParams } from "./internal-params.js";
 import { buildEmbeddedRunPayloads } from "./payloads.js";
 
 registerAgentSessionLoopTestLifecycle();
-const streams: ReturnType<typeof prepareCatalogExecutor>[] = [];
+const streams: Array<{
+  prepared: ReturnType<typeof prepareCatalogExecutor>;
+  sessionKey: string;
+  replyOp?: ReplyOperation;
+}> = [];
 let replyOperation: ReplyOperation;
 beforeEach(() => {
   replyOperation = createReplyOperation({
@@ -39,9 +44,10 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  for (const stream of streams.splice(0)) {
-    stream.subscription.unsubscribe();
-    clearActiveEmbeddedRun("session-output-schema", stream.queueHandle, "agent:main:main");
+  for (const { prepared, sessionKey, replyOp } of streams.splice(0)) {
+    prepared.subscription.unsubscribe();
+    clearActiveEmbeddedRun("session-output-schema", prepared.queueHandle, sessionKey);
+    replyOp?.complete();
   }
   replyOperation.complete();
   vi.restoreAllMocks();
@@ -52,13 +58,33 @@ const call = (id: string, name: string, args: Record<string, unknown>) => [
 ];
 type Step = string | AssistantMessage["content"] | AssistantMessage;
 
-type RunKind = {
-  oneShotCliRun?: boolean;
-  trigger?: "user" | "cron";
-  spawnedBy?: string;
-  terminalReplyExpectation?: "result-required";
-  contextTokenBudget?: number;
-};
+type RunKind = Pick<
+  EmbeddedRunAttemptInternalParams,
+  | "oneShotCliRun"
+  | "trigger"
+  | "sessionKey"
+  | "spawnedBy"
+  | "currentInboundEventKind"
+  | "inputProvenance"
+  | "trustedInternalHandoff"
+  | "terminalReplyExpectation"
+  | "contextTokenBudget"
+>;
+
+const makeTrustedSettleHandoff = (
+  targetSessionKey: string,
+): NonNullable<EmbeddedRunAttemptInternalParams["trustedInternalHandoff"]> => ({
+  kind: "subagent-completion",
+  sourceSessionKey: "agent:main:subagent:review-1",
+  targetSessionKey,
+  targetSessionId: "session-output-schema",
+  provider: "openai",
+  model: "gpt-5.4",
+  settleBatch: {
+    sourceSessionKeys: ["agent:main:subagent:review-1"],
+    isCurrent: () => true,
+  },
+});
 const oneShotCli: RunKind = {
   oneShotCliRun: true,
   trigger: "user",
@@ -68,7 +94,12 @@ const oneShotCli: RunKind = {
 async function runScript(
   steps: Step[],
   run: RunKind = oneShotCli,
-  options: { streamReplies?: boolean; completionCheck?: boolean; finalStopReason?: "length" } = {},
+  options: {
+    streamReplies?: boolean;
+    completionCheck?: boolean;
+    finalStopReason?: "length";
+    modifiedPath?: string;
+  } = {},
 ) {
   const uncheckedFileChanges = createUncheckedFileChanges();
   const delivered: string[] = [];
@@ -93,7 +124,9 @@ async function runScript(
     parameters,
     execute: async () => ({
       content: [{ type: "text", text: "Patched" }],
-      details: { summary: { added: [], modified: ["src/parse.py"], deleted: [] } },
+      details: {
+        summary: { added: [], modified: [options.modifiedPath ?? "src/parse.py"], deleted: [] },
+      },
     }),
   });
   const shell = wrap({
@@ -114,8 +147,17 @@ async function runScript(
     },
   });
   const { session } = await createTestSession({ customTools: [patch, shell] });
+  const sessionKey = run.sessionKey ?? "agent:main:main";
+  const customReplyOp =
+    sessionKey === "agent:main:main"
+      ? undefined
+      : createReplyOperation({
+          sessionId: "session-output-schema",
+          sessionKey,
+          resetTriggered: false,
+        });
   const prepared = prepareCatalogExecutor({
-    replyOperation,
+    replyOperation: customReplyOp ?? replyOperation,
     activeSession: session,
     attempt: {
       ...(options.completionCheck === false
@@ -126,7 +168,7 @@ async function runScript(
     },
     streamReplies: options.streamReplies ?? false,
   });
-  streams.push(prepared);
+  streams.push({ prepared, sessionKey, replyOp: customReplyOp });
   vi.mocked(prepared.input.onBlockReply)?.mockImplementation((payload) => {
     delivered.push(`block:${payload.text}`);
   });
@@ -160,7 +202,7 @@ async function runScript(
     answerSegments: prepared.subscription.answerSegments,
     lastAssistant: assistant,
     currentAssistant: assistant ?? null,
-    sessionKey: "agent:main:main",
+    sessionKey,
   });
   return {
     requests,
@@ -362,4 +404,110 @@ it("streams block replies of an unattended run with no writes exactly as without
   expect(checked.delivered).toEqual(unchecked.delivered);
   expect(checked.requests).toBe(unchecked.requests);
   expect(checked.notices).toHaveLength(0);
+});
+
+it.each(["docs/guide.md", "src/parse.ts"])(
+  "skips unchecked-file notices for direct user turns in visible spawned dashboard sessions (%s)",
+  async (modifiedPath) => {
+    const result = await runScript(
+      [
+        call("test-1", "exec", { command: "wc -l docs/guide.md" }),
+        call("patch-1", "apply_patch", { input: "patch" }),
+        "Final dashboard reply.",
+      ],
+      {
+        sessionKey: "agent:main:dashboard:00000000-0000-4000-8000-000000000001",
+        spawnedBy: "agent:main:dashboard:00000000-0000-4000-8000-000000000002",
+        inputProvenance: { kind: "external_user" },
+        currentInboundEventKind: "user_request",
+        trigger: "user",
+        terminalReplyExpectation: "result-required",
+      },
+      { modifiedPath },
+    );
+
+    expect(result.notices).toHaveLength(0);
+    expect(result.requests).toBe(3);
+    expect(result.payloads).toEqual(["Final dashboard reply."]);
+  },
+);
+
+it.each(["docs/notes.md", "src/parse.ts"])(
+  "skips unchecked-file notices when a trusted subagent settle resumes an interactive dashboard or main session (%s)",
+  async (modifiedPath) => {
+    for (const run of [
+      {
+        sessionKey: "agent:main:dashboard:00000000-0000-4000-8000-000000000001",
+        spawnedBy: "agent:main:dashboard:00000000-0000-4000-8000-000000000002",
+        inputProvenance: { kind: "inter_session" as const, sourceTool: "subagent_settle" },
+        trustedInternalHandoff: makeTrustedSettleHandoff(
+          "agent:main:dashboard:00000000-0000-4000-8000-000000000001",
+        ),
+        terminalReplyExpectation: "result-required" as const,
+      },
+      {
+        sessionKey: "agent:main:main",
+        inputProvenance: { kind: "inter_session" as const, sourceTool: "subagent_settle" },
+        trustedInternalHandoff: makeTrustedSettleHandoff("agent:main:main"),
+        terminalReplyExpectation: "result-required" as const,
+      },
+    ]) {
+      const result = await runScript(
+        [
+          call("test-1", "exec", { command: "wc -l docs/notes.md" }),
+          call("patch-1", "apply_patch", { input: "patch" }),
+          "Final settled reply.",
+        ],
+        run,
+        { modifiedPath },
+      );
+
+      expect(result.notices).toHaveLength(0);
+      expect(result.requests).toBe(3);
+      expect(result.payloads).toEqual(["Final settled reply."]);
+    }
+  },
+);
+
+it("keeps unchecked-file notices enabled for headless subagent settles, ordinary dashboard sessions_send, and cron settles", async () => {
+  for (const run of [
+    {
+      sessionKey: "agent:main:subagent:child-1",
+      spawnedBy: "agent:main:main",
+      inputProvenance: { kind: "inter_session" as const, sourceTool: "subagent_settle" },
+      trustedInternalHandoff: makeTrustedSettleHandoff("agent:main:subagent:child-1"),
+      terminalReplyExpectation: "result-required" as const,
+    },
+    {
+      sessionKey: "agent:main:dashboard:00000000-0000-4000-8000-000000000003",
+      inputProvenance: { kind: "inter_session" as const, sourceTool: "sessions_send" },
+      trigger: "user" as const,
+      terminalReplyExpectation: "result-required" as const,
+    },
+    {
+      sessionKey: "agent:main:main",
+      trigger: "cron" as const,
+      trustedInternalHandoff: makeTrustedSettleHandoff("agent:main:main"),
+    },
+    {
+      sessionKey: "agent:main:cron:nightly-1",
+      inputProvenance: { kind: "inter_session" as const, sourceTool: "subagent_settle" },
+      trustedInternalHandoff: makeTrustedSettleHandoff("agent:main:cron:nightly-1"),
+      terminalReplyExpectation: "result-required" as const,
+    },
+  ]) {
+    const result = await runScript(
+      [
+        call("test-1", "exec", { command: "pytest" }),
+        call("patch-1", "apply_patch", { input: "patch" }),
+        "Initial answer.",
+        "Corrected final answer.",
+      ],
+      run,
+    );
+
+    expect(result.notices).toHaveLength(1);
+    expect(result.requests).toBe(4);
+    expect(result.payloads.at(-1)).toBe("Corrected final answer.");
+  }
 });

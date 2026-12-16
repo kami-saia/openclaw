@@ -1,3 +1,8 @@
+import {
+  isCronSessionKey,
+  isDashboardSessionKey,
+  isSubagentSessionKey,
+} from "../../../sessions/session-key-utils.js";
 import { ConversationScribeWork } from "../../knowledge-conversation-scribe.js";
 import { resolveReplyExpectation } from "../../reply-completion.js";
 import { resolveModelCallUrgency } from "../../run-trigger.js";
@@ -8,15 +13,66 @@ type CompletionAction =
   | { failure: string }
   | { message: { customType: string; display: false; content: string } };
 
+function isDirectInteractiveUserInput(
+  attempt: Parameters<typeof resolveModelCallUrgency>[0],
+): boolean {
+  if (
+    attempt.inputProvenance?.kind === "inter_session" ||
+    attempt.inputProvenance?.kind === "internal_system"
+  ) {
+    return false;
+  }
+  return (
+    attempt.currentInboundEventKind === "user_request" ||
+    attempt.inputProvenance?.kind === "external_user" ||
+    attempt.trigger === "user"
+  );
+}
+
+function isInteractiveRequesterSession(attempt: {
+  sessionKey?: string;
+  spawnedBy?: string | null;
+}): boolean {
+  if (isSubagentSessionKey(attempt.sessionKey) || isCronSessionKey(attempt.sessionKey)) {
+    return false;
+  }
+  if (isDashboardSessionKey(attempt.sessionKey)) {
+    return true;
+  }
+  return !attempt.spawnedBy;
+}
+
 export function resolveUncheckedFileChanges(
   attempt: Parameters<typeof resolveModelCallUrgency>[0] & {
     oneShotCliRun?: boolean;
+    sessionKey?: string;
     completionCheck?: EmbeddedRunCompletionCheck;
   },
 ) {
-  return attempt.oneShotCliRun || resolveModelCallUrgency(attempt) !== "foreground"
-    ? attempt.completionCheck?.uncheckedFileChanges
-    : undefined;
+  const tracker = attempt.completionCheck?.uncheckedFileChanges;
+  if (!tracker) {
+    return undefined;
+  }
+  if (attempt.oneShotCliRun) {
+    return tracker;
+  }
+  const urgency = resolveModelCallUrgency(attempt);
+  if (urgency === "foreground") {
+    return undefined;
+  }
+  if (urgency === "background") {
+    return tracker;
+  }
+  // FORK: visible dashboard sessions with direct user input and trusted subagent
+  // completion/settle handoffs returning to an interactive requester are live chat,
+  // not unattended runs (avoids duplicate final replies in chat history).
+  if (isDashboardSessionKey(attempt.sessionKey) && isDirectInteractiveUserInput(attempt)) {
+    return undefined;
+  }
+  if (attempt.trustedInternalHandoff && isInteractiveRequesterSession(attempt)) {
+    return undefined;
+  }
+  return tracker;
 }
 
 export function prepareAttemptCompletionCheck(
