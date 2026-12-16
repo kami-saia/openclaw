@@ -2,6 +2,7 @@ import {
   readPreparedRunOperatorAuthority,
   type PreparedAgentRunAdmission,
 } from "../../agents/admitted-run-context.js";
+import { isVisibleSpawnedSession } from "../../agents/subagents/spawn/subagent-capabilities.js";
 import { withGatewayToolCallerIdentity } from "../../agents/tools/gateway-caller-context.js";
 import { readChannelContextGatewayContextResolver } from "../../channels/message-access/admission-evidence.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
@@ -9,9 +10,10 @@ import { getPluginRuntimeGatewayRequestScope } from "../../plugins/runtime/gatew
 import type { AgentTurnParams } from "./agent-runner-execution.types.js";
 
 /**
- * Human replies inherit the retained child's native custody. A tool handoff result or a
- * background command exit continues the task paused on this chat, whichever run paused it;
- * other internal turns stay separate follow-ups.
+ * Human replies in a hidden subagent inherit the retained child's native custody.
+ * Direct human turns in a visible spawned dashboard session stay interactive in that
+ * window without re-attaching the parent's completion owner; tool handoff results,
+ * background command exits, and graceful restart resumes still preserve task custody.
  */
 export async function prepareReplySubagentContinuation(
   turn: AgentTurnParams,
@@ -25,10 +27,12 @@ export async function prepareReplySubagentContinuation(
     provenance?.kind === "internal_system" &&
     (provenance.sourceTool === "tool_handoff" || provenance.sourceTool === "exec");
   const restart = provenance?.kind === "internal_system" && provenance.sourceTool === "restart";
+  const directHuman = !handoff && !restart;
   if (
     !turn.sessionKey ||
     (provenance && provenance.kind !== "external_user" && !handoff && !restart) ||
-    !(entry?.spawnedBy || entry?.subagentRole || (entry?.spawnDepth ?? 0) > 0)
+    !(entry?.spawnedBy || entry?.subagentRole || (entry?.spawnDepth ?? 0) > 0) ||
+    (directHuman && isVisibleSpawnedSession(turn.sessionKey, { cfg, entry }))
   ) {
     return;
   }

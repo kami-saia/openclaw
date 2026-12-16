@@ -19,6 +19,7 @@ import type {
   SubagentAdmissionRejection,
 } from "../../agents/subagents/registry/subagent-registry.types.js";
 import { isSameSubagentRunOwner } from "../../agents/subagents/registry/subagent-run-generation.js";
+import { isVisibleSpawnedSession } from "../../agents/subagents/spawn/subagent-capabilities.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { runWithGatewayDetachedWorkContinuation } from "../../process/gateway-work-admission.js";
@@ -147,7 +148,7 @@ export async function prepareGatewaySubagentRun(params: {
         )
       : internalOwner === "plugin_subagent"),
   );
-  params.assertResumeAdmissionCurrent();
+  const admittedEntry = params.assertResumeAdmissionCurrent();
   const registerPluginSubagent =
     pluginSubagent && sessionKey
       ? async () => {
@@ -182,12 +183,21 @@ export async function prepareGatewaySubagentRun(params: {
           }
         }
       : undefined;
-  // Operator follow-ups may continue a child; inter-session delivery retains its own owner.
+  const directHumanInput =
+    !params.inputProvenance || params.inputProvenance.kind === "external_user";
+  const visibleDirectHuman = Boolean(
+    sessionKey &&
+    directHumanInput &&
+    isVisibleSpawnedSession(sessionKey, { cfg: params.cfg, entry: admittedEntry }),
+  );
+  // Operator follow-ups may continue a hidden child; direct human chat in a visible
+  // spawned dashboard session stays interactive without re-attaching parent completion custody.
   const reactivateSubagent = Boolean(
     sessionKey &&
     !params.isOneShotModelRun &&
     !interSession &&
     !pluginSubagent &&
+    !visibleDirectHuman &&
     internalOwner !== "native_subagent" &&
     !isAcpSessionKey(sessionKey),
   );

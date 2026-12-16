@@ -239,3 +239,87 @@ it("prepares a follow-up successor without adopting its paused predecessor", asy
     owner.close();
   }
 });
+
+const visibleChildSessionKey = "agent:main:dashboard:2aa41a1d-ac1e-46b6-85ad-ce3e2d4a2467";
+const visibleParentSessionKey = "agent:main:dashboard:ee6c5a16-b593-429f-9a1d-4d40894a1347";
+const visibleSpawnEntry = {
+  sessionId: "visible-child-session",
+  updatedAt: 1,
+  createdVia: "spawn" as const,
+  spawnedBy: visibleParentSessionKey,
+  spawnDepth: 1,
+};
+
+it.each([
+  ["explicit external_user", { kind: "external_user" as const }],
+  ["absent provenance", undefined],
+])(
+  "does not reactivate a visible spawned dashboard session on direct human input (%s)",
+  async (_label, inputProvenance) => {
+    await expect(
+      prepare({
+        resolvedSessionKey: visibleChildSessionKey,
+        inputProvenance,
+        assertResumeAdmissionCurrent: () => visibleSpawnEntry,
+      }),
+    ).resolves.toEqual({ pluginSubagent: false, reactivateSubagent: false });
+    // Hidden subagent control still allows reactivation under the same human provenance.
+    await expect(
+      prepare({
+        resolvedSessionKey: childSessionKey,
+        inputProvenance,
+      }),
+    ).resolves.toEqual({ pluginSubagent: false, reactivateSubagent: true });
+  },
+);
+
+it("keeps non-human internal_system turns and explicit parent resume/follow-up custody on visible spawned sessions", async () => {
+  await expect(
+    prepare({
+      resolvedSessionKey: visibleChildSessionKey,
+      inputProvenance: { kind: "internal_system", sourceTool: "exec" },
+      assertResumeAdmissionCurrent: () => visibleSpawnEntry,
+    }),
+  ).resolves.toEqual({ pluginSubagent: false, reactivateSubagent: true });
+
+  const client = pluginClient();
+  const resume = {
+    caller: { agentId: "main", sessionKey: visibleParentSessionKey },
+    childSessionKey: visibleChildSessionKey,
+    childSessionId: "visible-child-session",
+    previousRunId: "previous-run",
+    taskRunId: "canonical-run",
+    generation: 1,
+    createdAt: 1,
+  };
+  client.internal = bindInProcessSubagentResume({}, resume);
+  const adoptParentResume = vi.fn(async () => "previous-run");
+  mocks.prepareParentSubagentResume.mockResolvedValue(adoptParentResume);
+  await expect(
+    prepare({
+      resolvedSessionKey: visibleChildSessionKey,
+      client,
+      assertResumeAdmissionCurrent: () => visibleSpawnEntry,
+    }),
+  ).resolves.toEqual({ ...native, adoptParentResume });
+
+  const request = followupRequest();
+  request.childSessionKey = visibleChildSessionKey;
+  request.requesterSessionKey = visibleParentSessionKey;
+  try {
+    const prepared = await withFollowupRequest(request, () =>
+      prepare({
+        resolvedSessionKey: visibleChildSessionKey,
+        inputProvenance: {
+          kind: "inter_session",
+          sourceTool: "sessions_send",
+          sourceSessionKey: visibleParentSessionKey,
+        },
+        assertResumeAdmissionCurrent: () => visibleSpawnEntry,
+      }),
+    );
+    expect(prepared).toEqual({ ...native, followupCompletion: request.completion });
+  } finally {
+    request.completion?.close();
+  }
+});
