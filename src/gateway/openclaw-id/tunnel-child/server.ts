@@ -1,8 +1,3 @@
-// Tunnel server: accepts iroh connections on ALPN openclaw/tunnel/1, admits a
-// peer only if the Gateway's latest membership push lists its key (checked
-// before any stream is accepted), and proxies each bidirectional stream to the
-// Gateway ingress socket as HTTP or WebSocket. Nothing is admitted before the
-// first membership push: the Gateway is the membership authority.
 import {
   CONNECTION_CLOSE,
   HEAD_TIMEOUT_MS,
@@ -23,10 +18,8 @@ import { proxyHttp, type GatewayIngressTarget } from "./http-proxy.js";
 import { logFingerprint } from "./keyfile.js";
 import { proxyWs } from "./ws-proxy.js";
 
-/** The ALPN as bytes for `bind`. */
 export const TUNNEL_ALPN_BYTES = new TextEncoder().encode(TUNNEL_ALPN);
 
-/** Accept loop, admission, connection registry and stream dispatch. */
 export class IngressServer {
   private readonly conns = new Map<string, Set<IrohConnection>>();
   private admitted = new Set<string>();
@@ -44,10 +37,6 @@ export class IngressServer {
     },
   ) {}
 
-  /**
-   * Replaces the admitted peer keys and closes every live connection whose key
-   * is no longer admitted with `revoked`.
-   */
   setMembership(admitted: readonly string[]): void {
     this.admitted = new Set(admitted);
     for (const [peerKey, set] of this.conns) {
@@ -78,14 +67,12 @@ export class IngressServer {
     return count;
   }
 
-  /** Accepts connections until the endpoint closes. */
   async run(): Promise<void> {
     for (;;) {
       let conn: IrohConnection | null;
       try {
         conn = await this.params.endpoint.accept();
       } catch {
-        // A failed handshake rejects this accept only; keep serving.
         continue;
       }
       if (!conn) {
@@ -97,7 +84,6 @@ export class IngressServer {
     }
   }
 
-  /** Closes every connection with `shutdown` and the endpoint, waiting at most 2 s. */
   async shutdown(): Promise<void> {
     this.stopping = true;
     for (const set of this.conns.values()) {
@@ -114,7 +100,6 @@ export class IngressServer {
     ]);
   }
 
-  // Admits or refuses the authenticated peer before any stream, then serves streams.
   private async handleConnection(conn: IrohConnection): Promise<void> {
     const hex = conn.remoteId();
     // SAFETY: remoteId() is the 64-hex endpoint id, so iroh:<hex> is the formatted key.
@@ -132,7 +117,6 @@ export class IngressServer {
     await this.serveStreams(conn, peerKey, peerAddress, fp);
   }
 
-  // Remembers conn under its key until it closes, for revocation and status.
   private track(peerKey: string, conn: IrohConnection): void {
     let set = this.conns.get(peerKey);
     if (!set) {
@@ -154,8 +138,6 @@ export class IngressServer {
     this.params.onConnectionsChanged?.(this.connectionCount());
   }
 
-  // Accepts streams while at most MAX_CONCURRENT_STREAMS run; QUIC stream credit
-  // (setMaxConcurrentBiStreams) queues further client opens instead of resetting them.
   private async serveStreams(
     conn: IrohConnection,
     peerKey: IrohEndpointKey,
@@ -177,7 +159,6 @@ export class IngressServer {
     }
   }
 
-  // Reads the HEAD frame, re-checks admission and dispatches to a proxy.
   private async handleStream(
     conn: IrohConnection,
     bi: { send: IrohSendStream; recv: IrohRecvStream },
@@ -224,7 +205,6 @@ export class IngressServer {
   }
 }
 
-// Reads and validates the HEAD frame within the HEAD timeout; null when invalid.
 async function readHead(reader: FrameReader): Promise<TunnelRequestHead | null> {
   let timer: NodeJS.Timeout | undefined;
   try {
@@ -238,7 +218,6 @@ async function readHead(reader: FrameReader): Promise<TunnelRequestHead | null> 
       return null;
     }
     const head = parseRequestHead(frame);
-    // Origin-form paths only: no authority form and no control characters.
     return head.path.startsWith("//") || hasControlOrSpace(head.path) ? null : head;
   } catch {
     return null;
@@ -247,7 +226,6 @@ async function readHead(reader: FrameReader): Promise<TunnelRequestHead | null> 
   }
 }
 
-// True when a path holds a space, DEL or an ASCII control character.
 function hasControlOrSpace(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
@@ -258,7 +236,6 @@ function hasControlOrSpace(value: string): boolean {
   return false;
 }
 
-// Counting semaphore for concurrent streams.
 class Slots {
   private waiters: Array<() => void> = [];
 
@@ -288,7 +265,6 @@ function hexOf(peerKey: string): string {
   return peerKey.startsWith("iroh:") ? peerKey.slice("iroh:".length) : peerKey;
 }
 
-// First line of an error, without stack, for logs.
 function short(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 160);
 }

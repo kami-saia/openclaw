@@ -74,7 +74,6 @@ const CardIdSchema = strictObject({
   token: claimTokenField(),
 });
 
-// Schemas are module-owned; each factory call binds fresh execution and claim authority.
 const toolSchemas = {
   list: strictObject({
     status: Type.Optional(Type.String({ description: "Optional card status filter." })),
@@ -501,7 +500,13 @@ export function createWorkboardTools(params: {
         return store.update(id, patch);
       }),
     },
-    ...createWorkboardOrchestrationTools({ store, ownerId, runId, gateway: params.gateway }),
+        ...createWorkboardOrchestrationTools({
+      store,
+      ownerId,
+      runId,
+      gateway: params.gateway,
+      context: params.context,
+    }),
   ];
   for (const tool of tools) {
     const execute = tool.execute;

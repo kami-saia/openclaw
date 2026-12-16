@@ -46,12 +46,10 @@ export async function prepareReplySubagentContinuation(
     readChannelContextGatewayContextResolver(turn.sessionCtx) ??
     getPluginRuntimeGatewayRequestScope()?.resolveGatewayContext;
   if (restart) {
-    // Loaded lazily, like the reactivation module below: only child sessions need the registry.
     const registry = await import("../../agents/subagents/registry/subagent-registry.js");
     const childSessionKey = turn.sessionKey;
     try {
-      // A graceful restart kept this child's row open; its resume run takes the row over.
-      await withGatewayToolCallerIdentity(
+      const adopted = await withGatewayToolCallerIdentity(
         {
           agentId: turn.followupRun.run.agentId,
           sessionKey: childSessionKey,
@@ -70,21 +68,24 @@ export async function prepareReplySubagentContinuation(
             assertCurrent,
           }),
       );
+      if (adopted && entry?.swarmCollector) {
+        turn.resumedCollector = {
+          swarmCollector: true,
+          swarmOutputSchema: entry.swarmOutputSchema,
+        };
+      }
     } catch (error) {
       await registry.settleRestartRetainedSubagentRun(childSessionKey);
       throw error;
     }
     return;
   }
-  // Browser chat bypasses agent RPC admission. Bind its actual executing run,
-  // not a queued/collected input, to the retained child's completion owner.
   const { reactivateCompletedSubagentSession } =
     await import("../../gateway/session-subagent-reactivation.js");
   await reactivateCompletedSubagentSession({
     sessionKey: turn.sessionKey,
     operatorAuthority: readPreparedRunOperatorAuthority(admission),
     runId,
-    // Handoff results continue the original task rather than restating it.
     ...(handoff ? { continuesPausedTask: true as const } : { task: turn.followupRun.prompt }),
     gatewayContextResolver,
     assertCurrent,

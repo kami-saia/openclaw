@@ -63,7 +63,6 @@ function prepareClaudeNodeSecretInput(params: {
     delete params.childEnv[key];
   }
   const value = params.requestEnv?.[selected.requestEnv]?.trim();
-  // An empty descriptor suppresses Claude's healthy native login.
   if (!value) {
     return { cleanup: () => {} };
   }

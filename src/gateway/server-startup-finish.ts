@@ -190,10 +190,7 @@ export async function finishGatewayStartup(params: {
       broadcastPortalChange({ broadcast }, runtime.portalService),
     );
   }
-  // Join independent preparation before channels start or failure cleanup retires its owners.
   const requestRuntimeReady = runtime.ensureRequestRuntimeReady().then(() => {
-    // Readiness is also the performance collector's evidence boundary. Flush the
-    // terminal events for request-runtime spans before /readyz can become green.
     flushDiagnosticsTimeline();
     kernel.setDispatchReady(true);
     if (databaseStartupAdmission && !opts.updateCanary && !lifecycle.closePreludeStarted) {
@@ -252,7 +249,6 @@ export async function finishGatewayStartup(params: {
   );
   const activeWorkInspectors = startGatewayActiveWork(runtime, log);
   const trackStartupWork = <T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
-    // Register before starting, without lending the connection scope to long-lived services.
     const operation = Promise.resolve().then(() => run(runtime.connectionWork.signal));
     return runtime.connectionWork.track(() => operation);
   };
@@ -327,7 +323,6 @@ export async function finishGatewayStartup(params: {
               prepared.publish();
               startupState.pendingReason = "startup-sidecars";
               prepared.afterCommit();
-              // Nodes can finish their handshake before deferred plugins attach.
               const nodeCapabilitySurfaces = indexPluginNodeCapabilitySurfaces(
                 getPluginNodeCapabilities(),
               );
@@ -352,8 +347,6 @@ export async function finishGatewayStartup(params: {
             if (lifecycle.closePreludeStarted) {
               return null;
             }
-            // Bind observed presence before recovery, but keep remote reserve work
-            // off readiness. The environment service owns its shutdown drain.
             if (workerEnvironmentService) {
               log.info("Prepared worker maintenance started in background");
               void startWorkerHumanPresence({
@@ -367,12 +360,11 @@ export async function finishGatewayStartup(params: {
                   log.warn(`Prepared worker maintenance failed: ${String(error)}`),
               );
             }
-            databasePreparationReady.resolve(); // Plugins are attached; worker recovery awaits admission.
+            databasePreparationReady.resolve();
             return workerPlacementRuntime
               ? await workerPlacementRuntime.startRuntime({
                   startupTrace,
                   isClosePreludeStarted: () => lifecycle.closePreludeStarted,
-                  // Close must see the drain handle before reconciliation can yield.
                   registerSidecar: registerConnectionDependentSidecars,
                   unregisterSidecar: unregisterConnectionDependentSidecar,
                 })
@@ -395,9 +387,6 @@ export async function finishGatewayStartup(params: {
       ),
     ),
   );
-  // The post-attach span ends inside startupTrace.measure(), but its timeline
-  // event is batched. Flush it before markSidecarsReady() can make /readyz green;
-  // performance collectors stop their startup interval at that response.
   flushDiagnosticsTimeline();
   postAttachSpanSettled = true;
   if (postAttachSidecarsReady && sidecarStartup !== "defer") {
@@ -425,7 +414,6 @@ export async function finishGatewayStartup(params: {
   );
   finishGatewayRestartTrace("restart.ready", collectGatewayProcessMemoryUsageMb());
   if (opts.updateCanary) {
-    // Copied queues and jobs must not resume; the canary owns only startup probes.
     return { startupSettled: postAttachHandles.startupSettled };
   }
   postAttachRuntimeReturned = true;
@@ -492,7 +480,6 @@ export async function finishGatewayStartup(params: {
     configRevisionProjector: gatewayRequestContext.configRevisionProjector,
     resolveGatewayContext: resolvePluginGatewayContext,
     minimalTestGateway,
-    // Preserve the published startup authority, including plugin activation or a no-op publish.
     initialConfig: getRuntimeConfig(),
     initialPluginInstallRecords: pluginMetadataSnapshot?.index.installRecords,
     initialCompareConfig: configSnapshot.sourceConfig,
@@ -519,8 +506,6 @@ export async function finishGatewayStartup(params: {
             includeAuthStoreRefs: runtimeRefresh?.includeAuthStoreRefs,
           });
           const previousConfig = getRuntimeConfig();
-          // Runtime defaults and startup overlays are not authored changes; they
-          // must not classify a hot write as a restart and bypass this validation.
           const plan = buildGatewayReloadPlan(
             diffGatewayReloadPaths(
               getRuntimeConfigSourceSnapshot() ?? configSnapshot.sourceConfig,
@@ -675,8 +660,6 @@ export async function finishGatewayStartup(params: {
           await clearGatewayMaintenanceHandles(maintenance);
           return;
         }
-        // Publish the stop owner before cleanup can touch SQLite or state paths;
-        // shutdown may begin immediately after this synchronous handoff.
         kernel.setMaintenanceHandles(maintenance);
         maintenance.startMediaCleanup();
       },
@@ -711,8 +694,6 @@ export async function finishGatewayStartup(params: {
         }),
       );
     }
-    // This Gateway may still import boot-generation code after an install retires
-    // it. Capture those paths before the idle delay; cleanup also protects the new ledger.
     const startupInstallPaths = [
       ...Object.values(pluginMetadataSnapshot?.index.installRecords ?? {}).flatMap((record) =>
         record.installPath ? [record.installPath] : [],
@@ -734,7 +715,6 @@ export async function finishGatewayStartup(params: {
         isBusy: () => getActiveGatewayRootWorkCount({ excludeCurrent: true }) > 0,
         run: async () => {
           await params.waitForPostReadyWork();
-          // The successor owns this pass once npm replaces the running build.
           if (await checkGatewayInstallationReplacement()) {
             return;
           }

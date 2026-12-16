@@ -207,7 +207,6 @@ describe("OpenClaw ID ingress listener", () => {
       rateLimit: { subject: { key: `openclaw-id:${PEER_KEY}` } },
     });
     expect(isLocalDirectRequest(req)).toBe(false);
-    // The contract headers never reach Gateway handlers or anything they forward to.
     expect(req.headers["x-openclaw-id-proxy-token"]).toBeUndefined();
     expect(req.headers["x-openclaw-id-peer-key"]).toBeUndefined();
     expect(req.rawHeaders.map((name) => name.toLowerCase())).not.toContain(

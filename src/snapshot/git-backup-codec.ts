@@ -23,12 +23,14 @@ import {
   getOpenClawAgentMigrationSchema,
 } from "../state/openclaw-agent-db-schema-helpers.js";
 import { OPENCLAW_STATE_SCHEMA_VERSION } from "../state/openclaw-state-db-contract.js";
-import { openClawStateMigrationAssertions } from "../state/openclaw-state-db-maintenance.js";
+import {
+  getOpenClawStateReplaySchema,
+  openClawStateMigrationAssertions,
+} from "../state/openclaw-state-db-maintenance.js";
 import {
   assertSupportedStateSchemaVersion,
   readStateSchemaContentVersion,
 } from "../state/openclaw-state-db-schema-version.js";
-import { getOpenClawStateRuntimeSchema } from "../state/openclaw-state-schema-compatibility.js";
 import { gitBackupRedaction, redactGitBackupRow } from "./git-backup-sanitizer.js";
 import { loadGitBackupTable, serializeGitBackupTable } from "./git-backup-table-io.js";
 import {
@@ -48,10 +50,6 @@ export const GIT_BACKUP_SCHEMA = "schema.sql";
 export const GIT_BACKUP_TABLES = "tables";
 
 const SAFE_TABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-// Transcript FTS identities and watermarks rebuild together on Gateway startup;
-// retaining identities without the omitted FTS content would leave dangling rows.
-// backup_runs: the backup outcome log is written by every backup run, so dumping
-// it would make each cycle dirty the next one and defeat no-change detection.
 const GIT_BACKUP_PROJECTION_TABLES = [
   "backup_runs",
   "session_transcript_fts_rows",
@@ -154,7 +152,6 @@ function schemaText(entries: SchemaEntry[], userVersion: number): string {
   return `${statements.join("\n\n")}\n-- PRAGMA user_version = ${userVersion}\n`;
 }
 
-/** Dump one verified SQLite copy into the deterministic Git repository layout. */
 export async function dumpGitBackupDatabase(params: {
   snapshotPath: string;
   outputPath: string;
@@ -179,8 +176,6 @@ export async function dumpGitBackupDatabase(params: {
     const existingTables = new Set(
       entries.filter((entry) => entry.type === "table").map((entry) => entry.name),
     );
-    // manifest.excludedTables documents redaction only; operational projection
-    // tables are always omitted and converge on next gateway startup.
     const { excludedTables, excludedConfigStateKeyPrefixes } = gitBackupRedaction(
       identity,
       existingTables,
@@ -313,7 +308,6 @@ function splitSchemaStatements(schema: string): string[] {
     const segment = schema.slice(cursor, cursor + end + 1);
     cursor += end + 1;
     const candidate = schema.slice(start, cursor).trim();
-    // CASE expressions also end in END; a trigger needs a standalone END statement.
     if (
       /^CREATE\s+TRIGGER\b/iu.test(candidate) &&
       !/^END\s*;$/iu.test(normalizeSqlWhitespace(segment))
@@ -327,14 +321,11 @@ function splitSchemaStatements(schema: string): string[] {
   }
   const trailing = schema.slice(start).trim();
   if (/^CREATE\s+TRIGGER\b/iu.test(trailing)) {
-    // Let SQLite reject an incomplete trigger instead of silently dropping it.
     statements.push(trailing);
   }
   return statements;
 }
 
-// The splitter is not SQLite's tokenizer, and exec() accepts multiple statements.
-// Let SQLite bound each backup-supplied entry before running the filtered CREATE.
 function execSchemaStatements(database: DatabaseSync, statements: readonly string[]): void {
   for (const sql of statements) {
     const statement = database.prepare(sql);
@@ -381,8 +372,6 @@ function validateRestoredOwner(
       pathname: databasePath,
     });
     assertSupportedAgentSchemaVersion(database, databasePath);
-    // Restore the recorded representation; current-runtime admission and migration
-    // belong to Doctor, not lossless verification of a historical Git snapshot.
     assertAgentSchemaVersion(
       database,
       { agentId: identity.agentId, pathname: databasePath, version: userVersion },
@@ -496,21 +485,15 @@ export async function restoreGitBackupDirectory(params: {
           .run();
       }
     }
-    // Transcript FTS and its identities stay empty. Omission of the watermark makes
-    // Gateway startup reconciliation rebuild both from canonical transcripts.
     database.exec(`PRAGMA user_version = ${manifest.userVersion};`);
-    // Redacted and operational projection tables are absent from Git. Recreate
-    // their canonical empty schemas before enforcing database ownership.
     const ownerSchema =
       restoreIdentity.role === "global"
-        ? getOpenClawStateRuntimeSchema({ includeVersionLazyAdditiveTables: false })
+        ? getOpenClawStateReplaySchema(database, { includeVersionLazyAdditiveTables: false })
         : getOpenClawAgentMigrationSchema(manifest.userVersion);
     if (
       restoreIdentity.role === "global" &&
       readStateSchemaContentVersion(database) < OPENCLAW_STATE_SCHEMA_VERSION
     ) {
-      // Historical tables already have their recorded DDL. Only recreate omitted
-      // tables here; current indexes can depend on columns owned by a later migration.
       const omitted = new Set([...manifest.excludedTables, ...GIT_BACKUP_PROJECTION_TABLES]);
       for (const table of getCanonicalSqliteTableNames(ownerSchema)) {
         if (omitted.has(table)) {
@@ -521,8 +504,6 @@ export async function restoreGitBackupDirectory(params: {
       database.exec(ownerSchema);
     }
     if (restoreIdentity.role === "agent") {
-      // Index definitions can improve without a schema-version bump. Normalize
-      // derived indexes only in private staging; rows and version markers stay intact.
       repairCanonicalSqliteIndexes(database, stagedPath, ownerSchema);
     }
     validateRestoredOwner(database, stagedPath, restoreIdentity, manifest.userVersion);

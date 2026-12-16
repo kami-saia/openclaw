@@ -144,10 +144,8 @@ export function createResponsesPromptEgressObserver(options: object | undefined,
   if (!observer && !dumpEnabled) {
     return undefined;
   }
-  const expectedPrompt = prepareSystemPrompt(
-    context.systemPrompt ?? "",
-    context.preparedSystemPrompt,
-  ).instructions;
+  const prepared = prepareSystemPrompt(context.systemPrompt ?? "", context.preparedSystemPrompt);
+  const expectedPrompt = prepared.instructions;
   return (request: ResponsesPromptRequest, metadata: ResponsesPromptMetadata) => {
     dumpResponsesEgressPayload(request, metadata);
     if (!observer) {
@@ -159,7 +157,10 @@ export function createResponsesPromptEgressObserver(options: object | undefined,
       promptSource,
       expectedChars: expectedPrompt.length,
       observedChars: observedPrompt.length,
-      matchesAssembledPrompt: promptSource !== "missing" && observedPrompt === expectedPrompt,
+      matchesAssembledPrompt:
+        promptSource !== "missing" &&
+        (observedPrompt === expectedPrompt ||
+          observedPrompt === prepared.relocation?.remainingPrompt),
     });
   };
 }

@@ -124,20 +124,13 @@ class GatewayClientTransportPolicyError extends GatewayWebSocketTransportConfigu
 export type GatewayClientOptions = GatewayWebSocketTargetOptions &
   NonNullable<ConnectParams["auth"]> & {
     origin?: string;
-    /** Already-resolved edge-proxy auth headers (identity-aware proxy in front of the Gateway). */
     edgeAuthHeaders?: Readonly<Record<string, string>>;
     connectChallengeTimeoutMs?: number;
-    /**
-     * Server-side pre-auth handshake budget. Config-derived local clients use
-     * this to keep the connect-challenge watchdog aligned with the gateway.
-     */
     preauthHandshakeTimeoutMs?: number;
-    /** Synchronously revalidate the caller's live authority before transport writes. */
     assertConnectionCurrent?: () => void;
     tickWatchMinIntervalMs?: number;
     tickWatchTimeoutMs?: number;
     requestTimeoutMs?: number;
-    /** Prefer one setup credential for the first successful device-auth exchange. */
     preferBootstrapToken?: boolean;
     /**
      * Retire a socket whose accepted connect plan used `bootstrapToken` before
@@ -155,11 +148,6 @@ export type GatewayClientOptions = GatewayWebSocketTargetOptions &
     mode?: GatewayClientMode;
     role?: string;
     scopes?: string[];
-    /**
-     * Called when the Gateway refuses a scope upgrade and reports the device's
-     * approved scopes. Returned scopes replace the request for one immediate
-     * reconnect instead of pausing; undefined keeps the refusal.
-     */
     fitScopesToApprovedGrant?: (approvedScopes: string[]) => string[] | undefined;
     modelCatalog?: ConnectParams["modelCatalog"];
     caps?: string[];
@@ -178,7 +166,6 @@ export type GatewayClientOptions = GatewayWebSocketTargetOptions &
     onHelloOk?: (hello: HelloOk) => void;
     onConnectError?: (err: Error) => void;
     onReconnectPaused?: (info: GatewayReconnectPausedInfo) => void;
-    /** Report retryable startup closes for clients that present connection progress. */
     notifyOnStartupRetry?: boolean;
     onClose?: (code: number, reason: string, info?: GatewayClientCloseInfo) => void;
     onGap?: (info: { expected: number; received: number }) => void;
@@ -215,7 +202,6 @@ export class GatewayClient {
   private approvalRuntimeTokenCompatibilityDisabled = false;
   private approvalRuntimeTokenRetryBudgetUsed = false;
   private approvedGrantRetryPending = false;
-  // Track last tick to detect silent stalls.
   private lastTick: number | null = null;
   private requestTimedOutSinceLastActivity = false;
   private tickIntervalMs = 30_000;
@@ -228,7 +214,6 @@ export class GatewayClient {
   private suppressedTransientPreHelloCleanCloses = 0;
 
   constructor(opts: GatewayClientOptions) {
-    // Defaults keep the package inert until device identity support is used.
     this.deps = resolveHostDeps(opts.hostDeps);
     this.deviceAuth = new GatewayClientDeviceAuth(this.deps);
     this.opts = {
@@ -272,8 +257,6 @@ export class GatewayClient {
         const assemble = (storedAuth: DeviceAuthTokenRecord | null) => {
           authority.assertCurrent();
           const signedAtMs = challengeTs ?? Date.now();
-          // Auth selection is intentionally centralized: retry decisions depend on
-          // whether a token was explicit, cached, or compatibility-derived.
           const selectedAuth = selectGatewayConnectAuth({
             token: this.opts.token,
             bootstrapToken: this.opts.bootstrapToken,
@@ -323,8 +306,6 @@ export class GatewayClient {
             (this.useLegacyNodeProtocolEnvelope ||
               (this.opts.maxProtocol === MIN_NODE_PROTOCOL_VERSION &&
                 (this.opts.minProtocol ?? MIN_NODE_PROTOCOL_VERSION) <= MIN_NODE_PROTOCOL_VERSION));
-          // Match server admission: only probes and exact node role+mode identities
-          // may advertise specialized floors; every other client stays current-only.
           const minProtocol = useLegacyNodeProtocolEnvelope
             ? MIN_NODE_PROTOCOL_VERSION
             : negotiatesNodeProtocol
@@ -382,8 +363,6 @@ export class GatewayClient {
             device: undefined,
           };
           if (this.opts.deviceIdentity) {
-            // The signed payload mirrors server verification exactly; keep metadata
-            // normalized here so different hosts sign the same logical device facts.
             const payload = buildDeviceAuthPayloadV3({
               deviceId: this.opts.deviceIdentity.deviceId,
               clientId: this.opts.clientName ?? GATEWAY_CLIENT_NAMES.GATEWAY_CLIENT,
@@ -456,7 +435,6 @@ export class GatewayClient {
             observation.token = authInfo.deviceToken;
           }
           if (this.opts.preferBootstrapToken) {
-            // This accepted receipt redeems setup auth even when its transport has retired.
             this.opts.token = undefined;
             this.opts.bootstrapToken = undefined;
             this.opts.password = undefined;
@@ -531,8 +509,6 @@ export class GatewayClient {
             return;
           }
           if (reconnectWithCurrentNodeProtocol) {
-            // A v4 Gateway accepted the exact-v3 probe as a legacy session. Reconnect
-            // before reporting readiness so node capabilities are not silently filtered.
             this.protocol.resetReconnectBackoff(250);
             this.protocol.closeSocket(1012, "gateway protocol upgraded");
             return;
@@ -572,7 +548,6 @@ export class GatewayClient {
         clearInterval(this.tickTimer ?? undefined);
         this.tickTimer = null;
         if (decision.notify) {
-          // Internal flush errors must not turn a clean pre-hello retry into a connect failure.
           const connectError =
             decision.pendingError instanceof GatewayClientRequestError
               ? decision.pendingError
@@ -619,8 +594,6 @@ export class GatewayClient {
     });
   }
 
-  /** Current transport state, including CLOSING before the close callback fires.
-   * This is not authentication or readiness evidence on its own. */
   get connected(): boolean {
     return !this.stopped && this.protocol.connected;
   }
@@ -649,8 +622,6 @@ export class GatewayClient {
         manifest.computerUse === undefined ? undefined : structuredClone(manifest.computerUse),
       workerRuns: manifest.workerRuns ? structuredClone(manifest.workerRuns) : undefined,
     };
-    // Node command declarations are connect metadata. Reconnect so the Gateway
-    // can reconcile approval before dispatching a newly available command.
     if (!this.stopped) {
       this.protocol.closeSocket(1012, "node manifest changed");
     }
@@ -678,8 +649,6 @@ export class GatewayClient {
         "edge auth headers require a wss:// Gateway URL",
       );
     }
-    // Block plaintext before device-token lookup. Credentials may be loaded from
-    // host storage later in sendConnect(), and chat payloads are sensitive too.
     const transport = resolveGatewayWebSocketTransport({
       url,
       tlsFingerprint: this.opts.tlsFingerprint,
@@ -687,8 +656,6 @@ export class GatewayClient {
       env: this.opts.env,
       normalizeTlsFingerprint: this.deps.normalizeTlsFingerprint,
       options: {
-        // Allow node screen snapshots and other large responses. The challenge
-        // timer starts after open, so separately bound the HTTP upgrade here.
         maxPayload: 25 * 1024 * 1024,
         handshakeTimeout: handshakeTimeoutMs,
         ...(this.opts.origin ? { origin: this.opts.origin } : {}),
@@ -702,8 +669,6 @@ export class GatewayClient {
     });
     this.deps.beforeConnect();
     let ws: WebSocket;
-    // Managed proxies can intercept local traffic; the host owns the bypass
-    // lifecycle and must remove it immediately after the socket is created.
     let unregisterGatewayLoopbackBypass: (() => void) | undefined;
     try {
       try {
@@ -780,8 +745,6 @@ export class GatewayClient {
       if (upgradeError) {
         return;
       }
-      // ws abortHandshake emits this timeout without an errno. Normalize it at
-      // the dependency boundary so RPC callers retain socket-unavailable recovery.
       if (err.message === "Opening handshake has timed out") {
         Object.assign(err, { code: "ETIMEDOUT" });
       }
@@ -791,7 +754,6 @@ export class GatewayClient {
     return {
       isOpen: () => ws.readyState === WebSocket.OPEN,
       send: (data) => {
-        // Authentication and startup retries can yield after connection admission.
         this.opts.assertConnectionCurrent?.();
         ws.send(data);
       },
@@ -804,7 +766,6 @@ export class GatewayClient {
   }
 
   async stopAndWait(opts?: { timeoutMs?: number }): Promise<void> {
-    // Teardown includes accepted storage work as well as transport closure.
     const stopPromise = this.beginStop();
     const timeoutMs =
       opts?.timeoutMs === undefined
@@ -820,7 +781,6 @@ export class GatewayClient {
         { ref: false },
       );
     } finally {
-      // The transport deadline must never abandon accepted durable operations.
       await this.deviceAuth.drain();
     }
   }
@@ -837,7 +797,6 @@ export class GatewayClient {
     const ws = this.ws;
     this.ws = null;
     if (ws) {
-      // The package declaration build targets ES2023, which has no Promise.withResolvers.
       let resolve: () => void = () => {};
       const promise = new Promise<void>((done) => {
         resolve = done;
@@ -913,7 +872,6 @@ export class GatewayClient {
     }
     const scopes = this.opts.fitScopesToApprovedGrant?.(pairing.approvedScopes);
     const requested = new Set(this.opts.scopes ?? []);
-    // One retry per grant: an identical request would only be refused again.
     return scopes && (scopes.length !== requested.size || scopes.some((s) => !requested.has(s)))
       ? scopes
       : undefined;
@@ -923,7 +881,6 @@ export class GatewayClient {
     error: GatewayProtocolRequestError,
     assembled: AssembledConnect,
   ) {
-    // Both v3 and early v4 Gateways validate fields before negotiating the version.
     if (
       assembled.params.computerUse &&
       shouldNegotiateLegacyNodeProtocol(this.opts) &&
@@ -1006,6 +963,7 @@ export class GatewayClient {
     this.notifyConnectError(error);
     const message = `gateway connect failed: ${formatGatewayClientErrorForLog(error)}`;
     if (
+      this.stopped ||
       this.opts.mode === GATEWAY_CLIENT_MODES.PROBE ||
       isGatewayClientStoppedError(error) ||
       detailCode === ConnectErrorDetailCodes.AUTH_RATE_LIMITED
@@ -1117,7 +1075,6 @@ export class GatewayClient {
           deviceId,
           role: this.opts.role ?? "operator",
           env: this.opts.env,
-          // Cleanup follows a received rejection even after its transport retires.
           assertCurrent: () => {
             if (this.stopped) {
               throw new Error("gateway client stopped");
@@ -1202,16 +1159,11 @@ export class GatewayClient {
       }
       const allPendingRequestsHaveTimeouts =
         this.protocol.hasPendingRequests && !this.protocol.hasUnboundedPendingRequests;
-      // Finite requests own their deadline until one expires without further
-      // inbound activity. New overlapping requests must not defer a dead socket
-      // forever; unbounded requests never defer the transport watchdog.
       if (allPendingRequestsHaveTimeouts && !this.requestTimedOutSinceLastActivity) {
         return;
       }
       const gap = Date.now() - this.lastTick;
       const rawTimeoutMs = this.opts.tickWatchTimeoutMs;
-      // Normal gateways use the server-advertised tick interval. Long-running
-      // harness clients can widen the threshold without mutating internals.
       const timeoutMs =
         typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs)
           ? Math.max(1, rawTimeoutMs)

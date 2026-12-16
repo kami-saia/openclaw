@@ -45,8 +45,8 @@ function createIdentity() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
   return {
     deviceId: "dev-1",
-    publicKeyPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
-    privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    publicKeyPem: publicKey.export({ type: "spki", format: "pem" }),
+    privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }),
   };
 }
 
@@ -149,7 +149,7 @@ function makeFakeStreamPair(
   return { send: clientSend, recv: clientRecv };
 }
 
-function writeRawFrame(push: (buf: Buffer) => void, payload: Buffer) {
+function writeRawFrame(push: (buf: Buffer) => void, payload: Uint8Array) {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(payload.length, 0);
   push(Buffer.concat([len, payload]));
@@ -551,7 +551,7 @@ describe("node-host paired-tunnel transport", () => {
                       pushToClient(null);
                       return;
                     }
-                    const req = JSON.parse(msg.data.toString("utf8")) as {
+                    const req = JSON.parse(Buffer.from(msg.data).toString("utf8")) as {
                       type: string;
                       id: string;
                       method: string;
@@ -836,7 +836,7 @@ describe("node-host paired-tunnel transport", () => {
                       pushToClient(null);
                       return;
                     }
-                    const req = JSON.parse(msg.data.toString("utf8")) as {
+                    const req = JSON.parse(Buffer.from(msg.data).toString("utf8")) as {
                       type: string;
                       id: string;
                       method: string;

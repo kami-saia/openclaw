@@ -135,8 +135,6 @@ export function createNodeHostGatewayCandidateConnection(params: GatewayCandidat
         const nextCandidateIndex = candidateIndex + 1;
         if (
           stopped ||
-          // A successful hello redeems setup credentials and promotes this
-          // endpoint. Its own reconnect path owns durable device auth from here.
           winnerSelected ||
           nextCandidateIndex >= params.candidates.length ||
           info?.phase !== "pre-hello" ||
@@ -170,8 +168,6 @@ export function createNodeHostGatewayCandidateConnection(params: GatewayCandidat
     },
     stop(): Promise<void> {
       stopped = true;
-      // Retired candidates can still own accepted storage work. Keep terminal failures
-      // because the client's next drain may have already consumed its first error.
       stopPromise ??= Promise.resolve().then(async () => {
         const results = await Promise.allSettled(
           candidateClients.map((client) => client.stopAndWait()),
@@ -190,8 +186,6 @@ export function createNodeHostGatewayCandidateConnection(params: GatewayCandidat
       commands: string[];
       computerUse?: ComputerUseCapabilityDescriptor;
     }): void {
-      // Availability may change before the first hello. Every later candidate
-      // must start with the newest manifest rather than the constructor snapshot.
       latestManifest = manifest;
       currentClient.updateNodeManifest(manifest);
     },

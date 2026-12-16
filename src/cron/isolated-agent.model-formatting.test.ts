@@ -128,7 +128,6 @@ describe("cron model selection", () => {
 
   it("ignores a malformed persisted payload model", async () => {
     const overrides: Partial<SelectionParams> = {};
-    // Persisted rows can contain values outside the TypeScript contract.
     Object.assign(overrides, { payloadModel: 42 });
     await expectSelection(overrides, "default", defaultRef);
   });

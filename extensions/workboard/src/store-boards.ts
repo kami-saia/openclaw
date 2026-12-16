@@ -34,6 +34,13 @@ function emptyBoardSummary(id: string): WorkboardBoardSummary {
   return { id, total: 0, active: 0, archived: 0, byStatus: {} };
 }
 
+export class WorkboardBoardNotEmptyError extends Error {
+  constructor() {
+    super("board still has cards; archive it or move/delete the cards first.");
+    this.name = "WorkboardBoardNotEmptyError";
+  }
+}
+
 export class WorkboardBoardStore extends WorkboardStoreRuntime {
   protected readonly store: WorkboardCardStore;
   protected readonly boardStore: WorkboardKeyedStore<PersistedWorkboardBoard>;
@@ -64,7 +71,6 @@ export class WorkboardBoardStore extends WorkboardStoreRuntime {
     };
     this.attachmentStore = {
       ...this.track(stores.attachments, { notifyChanges: false }),
-      // Deletion also removes the card's metadata row, unlike blob-only registration.
       delete: (key) => this.trackMutation(() => stores.attachments.delete(key)),
     };
   }
@@ -113,8 +119,6 @@ export class WorkboardBoardStore extends WorkboardStoreRuntime {
               ...(sessionKey === undefined ? {} : { sessionKey }),
             },
           };
-          // A concurrent update may finish this read with older facts; the writer
-          // receipt invalidates them on the next request.
           return result;
         })
         .catch((error: unknown) => {
@@ -279,7 +283,7 @@ export class WorkboardBoardStore extends WorkboardStoreRuntime {
     return await this.enqueueMutation(async () => {
       const boardId = normalizeBoardIdRequired(id);
       if (await this.store.hasCards(boardId)) {
-        throw new Error("board still has cards; archive it or move/delete the cards first.");
+        throw new WorkboardBoardNotEmptyError();
       }
       for (const entry of await this.subscriptionStore.entries({ boardId })) {
         await this.subscriptionStore.delete(entry.key);

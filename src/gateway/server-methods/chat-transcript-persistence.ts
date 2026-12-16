@@ -29,12 +29,14 @@ import {
   abortedPartialPersistenceError,
   type AbortedPartialSnapshot,
 } from "./chat-aborted-partial.js";
-import {
-  type AssistantDisplayContentBlock,
-  type AssistantDisplayMediaBySource,
+import type {
+  AssistantDisplayContentBlock,
+  AssistantDisplayMediaBySource,
 } from "./chat-assistant-content.js";
-import { buildAssistantDisplayRewrite } from "./chat-assistant-display-rewrite.js";
+import { buildAssistantDisplayRewrite, splitAssistantMediaText } from "./chat-assistant-display-rewrite.js";
 import { appendInjectedAssistantMessageToTranscript } from "./chat-transcript-inject.js";
+
+export { buildAssistantDisplayRewrite, splitAssistantMediaText };
 
 type AssistantTranscriptScopeParams = {
   sessionId: string;
@@ -51,6 +53,7 @@ export type ResolvedAssistantTranscriptScope = SessionTranscriptWriteScope & {
 export type SourceReplyContentState = {
   broadcastContent: AssistantDisplayContentBlock[];
   persistedContent: AssistantDisplayContentBlock[];
+  mediaBySource?: AssistantDisplayMediaBySource;
   hasManagedOutgoingContent: boolean;
   backedManagedOutgoingContent: boolean;
 };
@@ -138,7 +141,6 @@ function findAssistantTranscriptMessageByTurnIndexAndMediaInEvents(
   }
   const parsed = splitMediaFromOutput(text);
   const actualMedia = mediaReferenceSet(parsed.mediaUrls ?? []);
-  // A reply whose only directives were rejected is identified by their count.
   const exactMediaMatch =
     actualMedia.size === expectedMedia.size &&
     [...expectedMedia].every((value) => actualMedia.has(value)) &&
@@ -437,8 +439,6 @@ export async function rewriteAssistantTranscriptMessageByTurnIndexAndMedia(param
       if (transcript.generation !== params.expectedGeneration && !initialGenerationMaterialized) {
         return null;
       }
-      // The pre-dispatch SQLite sequence is the exact turn boundary; timestamps can collide.
-      // Exact-row rewrites preserve that sequence while rotating the generation returned to callers.
       const events = await transcript.readEvents();
       const target = findAssistantTranscriptMessageByTurnIndexAndMediaInEvents(events, params);
       if (!target) {
@@ -450,7 +450,6 @@ export async function rewriteAssistantTranscriptMessageByTurnIndexAndMedia(param
         mediaBySource: params.mediaBySource,
         responseUsageLine: params.responseUsageLine,
         managedMediaUrls: params.mediaUrls,
-        // Indexed replies can contain earlier chunks; exact final/mirror replacements cannot.
         retainOriginalText: true,
       });
       await transcript.replaceEvents(
@@ -468,7 +467,6 @@ export async function rewriteAssistantTranscriptMessageByTurnIndexAndMedia(param
   );
 }
 
-/** Adds managed display media to the completion reply without rewriting model content. */
 export async function enrichAssistantTranscriptMediaForRun(params: {
   content: AssistantDisplayContentBlock[];
   mediaBySource?: AssistantDisplayMediaBySource;
@@ -493,8 +491,6 @@ export async function enrichAssistantTranscriptMediaForRun(params: {
         managedMediaUrls: params.mediaUrls,
         retainOriginalText: true,
       }),
-      // The display projection owns MEDIA stripping; transcript signatures and
-      // prompt-prefix bytes must remain identical to the model's original reply.
       content: message.content,
     }),
   });

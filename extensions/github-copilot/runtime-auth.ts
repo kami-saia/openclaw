@@ -140,7 +140,6 @@ export async function resolveCopilotRuntimeAuth(params: {
       signal,
     });
     if (!response.ok) {
-      // A capture tee must not delay the already-known authentication failure.
       if (!response.bodyUsed) {
         void response.body?.cancel().catch(() => undefined);
       }

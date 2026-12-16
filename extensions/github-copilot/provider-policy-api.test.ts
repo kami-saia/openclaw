@@ -1,4 +1,3 @@
-// Github Copilot tests cover provider policy api plugin behavior.
 import { describe, expect, it } from "vitest";
 import { isResponseModelEquivalent, resolveThinkingProfile } from "./provider-policy-api.js";
 

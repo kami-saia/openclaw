@@ -1,4 +1,3 @@
-// Apple Watch cannot use generic WebSockets on-device, so node events use bounded HTTPS polls.
 import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
@@ -34,6 +33,10 @@ import {
   recordPairedNodeConnection,
   recordPairedNodeDisconnection,
 } from "../infra/device-pairing-node.js";
+import {
+  deviceAuthTokenForWire,
+  isPersonDeviceAuthToken,
+} from "../infra/device-pairing-token-utils.js";
 import {
   getPairedDevice,
   requestDevicePairing,
@@ -151,7 +154,6 @@ function resolveWatchClientAddress(
     config.gateway?.allowRealIpFallback === true,
   );
   if (hasForwardedRequestHeaders(req) && isLoopbackAddress(clientIp)) {
-    // Untrusted loopback proxies must not inherit the limiter's localhost exemption.
     return {
       rateLimitKey: buildRateLimitIdentityKey("watch-proxy", req.socket.remoteAddress ?? "unknown"),
     };
@@ -241,7 +243,6 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
     const disconnectedNodeId = options.nodeRegistry.unregister(session.connId);
     if (disconnectedNodeId) {
       const disconnectedAtMs = now();
-      // Finish node-owned cleanup before persistence yields to a replacement connection.
       try {
         options.onNodeDisconnected?.(disconnectedNodeId, reason);
       } catch (error) {
@@ -276,7 +277,6 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
   };
 
   const sendQueuedEvent = (res: ServerResponse, queued: QueuedNodeEvent): boolean => {
-    // The socket can be destroyed before its response receives the close event.
     if (res.destroyed || res.socket?.destroyed || res.writableEnded) {
       return false;
     }
@@ -397,8 +397,6 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
     if (!session) {
       return;
     }
-    // Pairing verification yields. Commit only while both transport owners
-    // still hold this exact connection, without another await before the effect.
     if (
       session.invalidatedReason ||
       sessionsByToken.get(session.token) !== session ||
@@ -525,6 +523,8 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
         sharedAuthOk: false,
         pendingSharedAuthFailure: false,
         sharedSecretMatchesDeviceToken: false,
+        personalCredentialSupplied: isPersonDeviceAuthToken(deviceToken ?? undefined),
+        personalCredentialConflict: false,
         ...(bootstrapToken ? { bootstrapTokenCandidate: bootstrapToken } : {}),
         ...(deviceToken
           ? {
@@ -570,8 +570,6 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
         sendUnauthorized(res);
         return;
       }
-      // Setup approval owns the entire handoff. Reusing an existing role token
-      // could skip a node-to-voice upgrade or hand out an older, broader grant.
       const pairing = await requestDevicePairing({
         deviceId: derivedDeviceId,
         publicKey,
@@ -601,7 +599,7 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
           return;
         }
         bootstrapDeviceTokens.push({
-          deviceToken: operatorToken.token,
+          deviceToken: deviceAuthTokenForWire(operatorToken),
           role: operatorToken.role,
           scopes: operatorToken.scopes,
           issuedAtMs: operatorToken.rotatedAtMs ?? operatorToken.createdAtMs,
@@ -720,8 +718,6 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
           role: "node",
           scopes: [],
         });
-        // Like hello-ok, this response hands off the entire bounded profile;
-        // consumeSetupHandoff retires its bearer even when only node connected.
         if (!redemption.recorded) {
           sendUnauthorized(res);
           return;
@@ -794,8 +790,6 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
       }
 
       const registeredConnect = connect as NodeSessionConnectParams;
-      // Retain the bounded declaration before policy narrows the active surface;
-      // reallow must restore only commands this connection actually declared.
       registeredConnect.sessionCapsCeiling = connect.caps ?? [];
       registeredConnect.sessionCommandsCeiling = connect.commands ?? [];
       registeredConnect.declaredCaps = reconciliation.declaredCaps;
@@ -845,8 +839,6 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
         sessionsByNodeId.set(session.nodeId, session);
         armExpiry(session);
         if (previous) {
-          // The new registry entry is current, so unregistering the superseded
-          // transport rejects its work without emitting a false offline lifecycle.
           closeSession(previous, "replaced by a newer watch session");
         }
         options.onNodeConnected?.(nodeSession);
@@ -901,9 +893,7 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
                 handoff: bootstrapHandoff,
                 broadcast: options.broadcast,
               });
-            } catch {
-              // The durable uncertain row remains the status-reconciliation path.
-            }
+            } catch {}
           }
         }
         options.rateLimiter?.reset(clientKey, AUTH_RATE_LIMIT_SCOPE_WATCH_CHALLENGE);
@@ -1062,8 +1052,6 @@ export function createWatchNodeHttpRuntime(options: WatchNodeHttpRuntimeOptions)
       }
       const session = sessionsByNodeId.get(deviceId);
       if (session) {
-        // Match WebSocket invalidation: reject buffered work before the
-        // asynchronous transport teardown closes an outstanding long poll.
         session.invalidatedReason = opts?.reason ?? "device-invalidated";
       }
     },

@@ -45,7 +45,6 @@ export type SessionActionRow = Pick<
   pinnable?: boolean;
   createdIndependently?: boolean;
   hasArchiveDescendants?: boolean;
-  /** An enabled automation is bound to this conversation; archive and delete pause it. */
   hasAutomation?: boolean;
   archiveGuard?: Pick<
     SessionsPatchManyParams["targets"][number],
@@ -66,11 +65,6 @@ export type SessionActionHost = Pick<
   >;
 };
 
-/**
- * Gate a mutation on the connection's advertised method access, publishing the
- * refusal so the caller never fails silently. Shared by every session-organizer
- * runtime module, so it lives with the types they already import.
- */
 export function requireSessionMutationAccess(
   deps: SessionActionHost,
   scope: SidebarSessionMutationScope,
@@ -84,11 +78,6 @@ export function requireSessionMutationAccess(
   return false;
 }
 
-/**
- * Refresh each owning agent once after deferred mutations. Rows determine the
- * agent because mutations route by session key; stale scopes and failed reads
- * remain visible to the caller.
- */
 async function refreshSessionsAfterBatch(
   deps: SessionActionHost,
   scope: SidebarSessionMutationScope,
@@ -273,7 +262,6 @@ export async function patchSessionRows(
   return successful;
 }
 
-/** A personal list choice is not an archive or a shared-session mutation. */
 export async function setSessionInvolvement(
   deps: SessionActionHost,
   session: SessionActionRow,

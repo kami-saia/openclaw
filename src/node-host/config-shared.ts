@@ -13,7 +13,6 @@ import {
   type SavedNodeHostPairedTunnelTarget,
 } from "./paired-tunnel-target.js";
 
-/** Gateway endpoint metadata persisted with node-host config. */
 export type NodeHostGatewayConfig = {
   /** Pinned tunnel transport target, never a ws/wss fallback. */
   kind?: "openclaw-id" | "paired-tunnel";
@@ -23,9 +22,7 @@ export type NodeHostGatewayConfig = {
   port?: number;
   tls?: boolean;
   tlsFingerprint?: string;
-  /** Gateway WebSocket context path (e.g. "/openclaw-gw"). */
   contextPath?: string;
-  /** Cloudflare Access service-token inputs bound to this exact Gateway origin. */
   cloudflareAccess?: NodeHostCloudflareAccessConfig;
 };
 
@@ -34,9 +31,7 @@ export type NodeHostConfig = {
   nodeId: string;
   displayName?: string;
   gateway?: NodeHostGatewayConfig;
-  /** Share installed macOS applications through device.apps (default: false). */
   installedAppsSharing?: boolean;
-  /** Restrict this host to these exact command ids; omission keeps the full surface. */
   commands?: string[];
 };
 
@@ -131,8 +126,6 @@ export function normalizeNodeHostCommands(value: unknown): string[] {
   return [...new Set(value.map((id: string) => id.trim()))].toSorted();
 }
 
-// Own-property parity with the retired column reader: an absent Cloudflare
-// Access config omits the key entirely so toStrictEqual consumers match.
 function cloudflareAccessEntry(cloudflareAccess: NodeHostCloudflareAccessConfig | undefined): {
   cloudflareAccess?: NodeHostCloudflareAccessConfig;
 } {

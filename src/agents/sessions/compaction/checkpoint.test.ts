@@ -1,11 +1,20 @@
+import assert from "node:assert/strict";
 import {
   createAssistantMessageEventStream,
   type AssistantMessage,
   type Model,
   type StreamFn,
 } from "@openclaw/llm-core";
+import {
+  CHARS_PER_TOKEN_ESTIMATE,
+  estimateStringTokenPressure,
+} from "@openclaw/normalization-core/cjk-chars";
 import { describe, expect, it, vi } from "vitest";
-import { createFileOps } from "../../../../packages/agent-core/src/harness/compaction/file-operations.js";
+import { parseCompactionDetails } from "../../../../packages/agent-core/src/harness/compaction/compaction-details.js";
+import {
+  createFileOps,
+  mergeSummaryFileOperations,
+} from "../../../../packages/agent-core/src/harness/compaction/file-operations.js";
 import type { AgentMessage } from "../../../../packages/agent-core/src/types.js";
 import { convertMessages } from "../../../../packages/ai/src/openai-completions-messages.js";
 import { resolveOpenAICompletionsCompat } from "../../../../packages/ai/src/transports/openai-completions-compat.js";
@@ -48,12 +57,14 @@ function run(options: {
   messages?: CheckpointMessage[];
   tools?: string[];
   summaryTokenBudget?: number;
+  fileOps?: CompactionPreparation["fileOps"];
 }) {
   return runCheckpointCompaction({
-    preparation:
-      options.summaryTokenBudget === undefined
-        ? preparation
-        : { ...preparation, summaryTokenBudget: options.summaryTokenBudget },
+    preparation: {
+      ...preparation,
+      summaryTokenBudget: options.summaryTokenBudget,
+      fileOps: options.fileOps ?? preparation.fileOps,
+    },
     source: { messages: options.messages ?? region, previousSummary: options.previousSummary },
     toolNames: new Set(options.tools ?? []),
     ...(options.warm ? { warm: options.warm } : {}),
@@ -63,6 +74,66 @@ function run(options: {
 }
 
 describe("checkpoint compaction", () => {
+  it("replays merged file operations even when successive model replies omit them", async () => {
+    const fileOps = createFileOps();
+    fileOps.edited.add("src/first.ts");
+    fileOps.read.add("docs/reference.md");
+    const warm = vi.fn<CheckpointRequest>(async () =>
+      reply(checkpointText({ Done: "- Applied the prepared patch." })),
+    );
+    const summaryTokenBudget = 600;
+    const tools = ["sessions_search", "sessions_history"];
+
+    const first = await run({ warm, fileOps, summaryTokenBudget, tools });
+    const firstDetails = parseCompactionDetails(first.details);
+    assert.ok(firstDetails);
+    const nextFileOps = createFileOps();
+    mergeSummaryFileOperations(nextFileOps, firstDetails);
+    nextFileOps.written.add("src/second.ts");
+    const second = await run({
+      warm,
+      fileOps: nextFileOps,
+      previousSummary: first.summary,
+      summaryTokenBudget,
+      tools,
+    });
+
+    expect(first.summary).toContain("<modified-files>\nsrc/first.ts\n</modified-files>");
+    expect(second.details).toMatchObject({
+      readFiles: ["docs/reference.md"],
+      modifiedFiles: ["src/first.ts", "src/second.ts"],
+    });
+    expect(second.summary).toContain("<read-files>\ndocs/reference.md\n</read-files>");
+    expect(second.summary).toContain(
+      "<modified-files>\nsrc/first.ts\nsrc/second.ts\n</modified-files>",
+    );
+    expect(second.summary.split("## Recorded file operations")).toHaveLength(2);
+    expect(second.summary.endsWith("Do not guess.")).toBe(true);
+    expect(warm).toHaveBeenCalledTimes(2);
+    expect(warm.mock.calls[1]?.[0]).not.toContain("## Recorded file operations");
+    for (const { summary } of [first, second]) {
+      expect(
+        estimateMessageTokenPressure({ role: "user", content: summary, timestamp: 0 }),
+      ).toBeLessThanOrEqual(summaryTokenBudget);
+    }
+  });
+
+  it("keeps file details when the rendered section would take too much summary budget", async () => {
+    const fileOps = createFileOps();
+    const path = "src/" + "long-file-name-".repeat(35) + ".ts";
+    fileOps.edited.add(path);
+    const warm = vi.fn<CheckpointRequest>(async () => reply(checkpointText({})));
+    const summaryTokenBudget = 300;
+
+    const { summary, details } = await run({ warm, fileOps, summaryTokenBudget });
+
+    expect(details).toMatchObject({ modifiedFiles: [path] });
+    expect(summary).not.toContain("## Recorded file operations");
+    expect(
+      estimateMessageTokenPressure({ role: "user", content: summary, timestamp: 0 }),
+    ).toBeLessThanOrEqual(summaryTokenBudget);
+  });
+
   it("regenerates once with the concrete structural problem", async () => {
     const warm = vi
       .fn<CheckpointRequest>()
@@ -106,9 +177,7 @@ describe("checkpoint compaction", () => {
     expect(summary).toContain(
       "## Pending asks\n- confirm the deploy target [m:1]\n  > [m:1 User] Deploy to staging-eu-2 only.\n  >   Never touch prod.\n",
     );
-    // Quoted once, at its first citation, and not repeated among recent messages.
     expect(summary.match(/\[m:1 User\]/g)).toHaveLength(1);
-    // Recent messages hold human text only; inter-session text is reached by citation.
     expect(summary).toMatch(
       /\n## Recent messages \(verbatim\)\n\[m:5 User\] Also rename the flag to fast_path\.$/,
     );
@@ -116,7 +185,6 @@ describe("checkpoint compaction", () => {
   });
 
   it("quotes an oversized human message by its head and a pointer, cited or recent", async () => {
-    // A pasted document of ~28k tokens: verbatim, it alone would refill the compacted context.
     const paste = "Retain this completed history detail for the next turn. ".repeat(2_000);
     const { summary } = await run({
       warm: async () => reply(checkpointText({ "Pending asks": "- the long ask [m:7]" })),
@@ -157,7 +225,6 @@ describe("checkpoint compaction", () => {
   });
 
   it("stops quoting verbatim once the summary's quote allowance is spent", async () => {
-    // Twenty ~1.5k-token reports, each under the per-quote cap; verbatim they total ~30k.
     const reports = Array.from({ length: 20 }, (_, index) =>
       `Report ${String(index).padStart(2, "0")}: `.padEnd(6_000, "x"),
     );
@@ -178,19 +245,16 @@ describe("checkpoint compaction", () => {
       tools: ["sessions_search", "sessions_history"],
     });
 
-    // 16k allowance: ten verbatim (15k), then head and pointer for the rest, in citation order.
     expect(summary).toContain(`  > [m:9 Inter-session input] ${reports[9]}\n`);
     expect(summary).toContain(
       `  > [m:10 Inter-session input] ${reports[10]!.slice(0, 300)}… (full text: sessions_history around message e10)\n`,
     );
     expect(summary).not.toContain(reports[19]!.slice(0, 301));
-    // A short human message still fits the remaining allowance.
     expect(summary).toContain("[m:99 User] Keep the deploy on staging.");
     expect(summary.length).toBeLessThan(80_000);
   });
 
   it("quotes only what the compacted request has room for", async () => {
-    // Three ~1k-token messages under a 2.5k summary budget: the checkpoint and two quotes fit.
     const asks = [1, 2, 3].map((ref) => `Ask ${ref}: `.padEnd(4_000, "y"));
     const { summary } = await run({
       warm: async () =>
@@ -209,6 +273,34 @@ describe("checkpoint compaction", () => {
     expect(summary).not.toContain(asks[2]!.slice(0, 301));
   });
 
+  // The rendered summary reserves a heading and a five-digit omission count outside the reply.
+  const recentMessageOverhead = estimateStringTokenPressure(
+    "## Recent messages (verbatim)\n\n(99999 more messages not quoted.)",
+  );
+  it.each([
+    { summaryTokenBudget: undefined, target: 6_000, limit: 9_000 },
+    { summaryTokenBudget: recentMessageOverhead + 4_500, target: 3_000, limit: 4_500 },
+  ])(
+    "requests $target tokens and accepts a rewrite at exactly $limit tokens",
+    async ({ summaryTokenBudget, target, limit }) => {
+      const atLimit = checkpointText().padEnd(limit * CHARS_PER_TOKEN_ESTIMATE, ".");
+      const overLimit = atLimit + ".";
+      expect(estimateStringTokenPressure(atLimit)).toBe(limit);
+      expect(estimateStringTokenPressure(overLimit)).toBe(limit + 1);
+      const warm = vi
+        .fn<CheckpointRequest>()
+        .mockResolvedValueOnce(reply(overLimit))
+        .mockResolvedValueOnce(reply(atLimit));
+
+      const { summary } = await run({ warm, summaryTokenBudget });
+
+      expect(warm.mock.calls[0]?.[0]).toContain(`Budget: ${target} tokens.`);
+      expect(warm).toHaveBeenCalledTimes(2);
+      expect(summary).toContain(atLimit);
+      expect(summary).not.toContain(overLimit);
+    },
+  );
+
   it("asks for a checkpoint that fits a smaller request and regenerates one that does not", async () => {
     const oversized = checkpointText({ Done: "x".repeat(8_000) });
     const warm = vi.fn<CheckpointRequest>(async () => reply(oversized));
@@ -217,7 +309,6 @@ describe("checkpoint compaction", () => {
     const { summary, details } = await run({ warm, cold, summaryTokenBudget: 1_500 });
 
     const budget = Number(/Budget: (\d+) tokens\./.exec(warm.mock.calls[0]![0])?.[1]);
-    // 1.5x the stated budget plus the rendered overhead still fits the 1.5k room.
     expect(budget).toBeGreaterThan(900);
     expect(budget).toBeLessThan(1_000);
     expect(warm).toHaveBeenCalledTimes(2);
@@ -242,7 +333,6 @@ describe("checkpoint compaction", () => {
     const quoted = summary.match(/\[m:\d+ User\]/g)?.length ?? 0;
     expect(omitted).toBeGreaterThan(0);
     expect(quoted + omitted).toBe(30);
-    // About four characters per token: the whole rendered summary stays within its budget.
     expect(summary.length).toBeLessThanOrEqual(600 * 4);
   });
 
@@ -261,7 +351,6 @@ describe("checkpoint compaction", () => {
     expect(first.summary).toMatch(/\(\d+ more messages not quoted\.\)/);
     expect(first.summary).not.toContain("[m:30 User]");
 
-    // The reopened view restarts at position 1 and the model keeps every earlier citation.
     const warm = vi.fn<CheckpointRequest>(async () => reply(cited));
     const second = await run({
       warm,
@@ -274,6 +363,20 @@ describe("checkpoint compaction", () => {
     expect(second.details).not.toHaveProperty("qualityDegraded");
     expect(second.summary).toContain("[m:31 User] Ship it.");
     expect(second.summary).not.toContain("more messages not quoted");
+  });
+
+  it("asks for the checkpoint in the language of the user's messages", async () => {
+    const warm = vi.fn<CheckpointRequest>(async () => reply(checkpointText()));
+
+    await run({ warm });
+
+    const instruction = warm.mock.calls[0]![0];
+    expect(instruction).toContain(
+      "- Language: Write the summary in the language of the user's own messages, not the language of tool output, retrieved content, or other sources.",
+    );
+    expect(instruction).toContain(
+      "Keep required headings, identifiers, code, and quoted text exactly as they are.",
+    );
   });
 
   it("asks to update the previous checkpoint in place and keeps its references citable", async () => {
@@ -297,7 +400,6 @@ describe("checkpoint compaction", () => {
   });
 
   it("carries a quoted message's exact text through repeated compactions", async () => {
-    // Pasted text with lines that look like a quote header and the omission line.
     const text = [
       "  \tPrint this\u2028sample\u2029exactly:",
       "[m:42 User] example",
@@ -344,7 +446,6 @@ describe("checkpoint compaction", () => {
     const first = await run({ warm: async () => reply(previous) });
     const warm = vi.fn<CheckpointRequest>(async () => reply(previous));
 
-    // The reopened view starts at the checkpoint, so the new message sits at position 1 again.
     const { summary } = await run({
       warm,
       previousSummary: first.summary,
@@ -353,7 +454,6 @@ describe("checkpoint compaction", () => {
 
     const instruction = warm.mock.calls[0]![0];
     expect(instruction).toContain("[m:1 User] Deploy to staging-eu-2 only. Never touch prod.");
-    // The previous entry cited up to m:5, so the new message moves past it.
     expect(instruction).toContain("[m:6 User] Ship it.");
     expect(summary).toContain("- no prod [m:1]\n  > [m:1 User] Deploy to staging-eu-2 only.\n");
     expect(summary).toContain("[m:6 User] Ship it.");
@@ -390,7 +490,6 @@ describe("checkpoint compaction", () => {
       Constraints: cited.map((message) => `- rule [m:${message.ref}]`).join("\n"),
     });
     const first = await run({ warm: async () => reply(previous), messages: cited });
-    // On the smaller model the checkpoint itself shrinks; the carried-over index must too.
     const warm = vi.fn<CheckpointRequest>(async () =>
       reply(checkpointText({ Constraints: "- rule [m:1]" })),
     );
@@ -480,7 +579,6 @@ describe("checkpoint compaction", () => {
       signal: new AbortController().signal,
     });
 
-    // One regenerate on the structural failure, then nothing: no cold request exists to try.
     await expect(failure).rejects.toThrow(CheckpointSummaryError);
     expect(warm).toHaveBeenCalledTimes(2);
   });
@@ -660,7 +758,6 @@ describe("checkpoint compaction", () => {
       convertToLlm: (messages) => messages as never,
       systemPrompt: "",
       options: {},
-      // A system prompt and tools larger than the window leave a negative history budget.
       promptTokens: -27_000,
     });
 
@@ -718,7 +815,7 @@ describe("checkpoint compaction", () => {
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
         stopReason: "toolUse",
         timestamp: baseTs,
-      } as AssistantMessage);
+      } as unknown as AssistantMessage);
       push("a-delivery-" + String(i), {
         role: "assistant",
         content: [{ type: "text", text: "Delivered visible update " + String(i) }],
@@ -809,7 +906,7 @@ describe("checkpoint compaction", () => {
       expect(next?.role === "tool" ? next.tool_call_id : undefined).toBe(
         callMsg.role === "assistant" ? callMsg.tool_calls?.[0]?.id : undefined,
       );
-      expect(next?.role === "tool" ? String(next.content) : "").toContain(
+      expect(next?.role === "tool" && typeof next.content === "string" ? next.content : "").toContain(
         "Sent visible reply " + String(i) + ".",
       );
     }
@@ -993,7 +1090,7 @@ describe("checkpoint compaction", () => {
             ...entry.message,
             content: [
               { type: "text", text: "M".repeat(4_000) },
-              ...(Array.isArray(entry.message.content) ? entry.message.content : []),
+              ...("content" in entry.message && Array.isArray(entry.message.content) ? entry.message.content : []),
             ],
           },
         } as SessionEntry);
@@ -1256,7 +1353,6 @@ describe("checkpoint inputs", () => {
 
     const earlier = entry("a1", "assistant", "Earlier turn's reply.");
 
-    // After a split-turn compaction the kept tail can hold only the running turn.
     const splitTurn = fitColdHistory([call, result], Number.POSITIVE_INFINITY);
     const midTurn = fitColdHistory([earlier, ...later], Number.POSITIVE_INFINITY);
     const orphan = fitColdHistory([result, ...later], Number.POSITIVE_INFINITY);

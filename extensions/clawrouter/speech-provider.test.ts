@@ -405,7 +405,7 @@ describe("ClawRouter native speech", () => {
   });
 
   it("returns 24 kHz PCM through native telephony", async () => {
-    const silence = Buffer.alloc(4800); // 100 ms signed 16-bit mono at 24 kHz.
+    const silence = Buffer.alloc(4800);
     await withFixture(
       async ({ cfg, home, requests }) => {
         const result = await textToSpeechTelephony({
@@ -445,7 +445,6 @@ describe("ClawRouter native speech", () => {
         });
         const provider = speech(cfg);
         const storedCfg = withoutKey(cfg);
-        // Use TTS readiness before synthesis, as callers do, while retaining the 5 s request budget.
         await expect(
           tts({ cfg: { ...storedCfg, tts: { ...storedCfg.tts, timeoutMs: 5000 } } }),
         ).resolves.toMatchObject({ success: true, audioBuffer: AUDIO });
@@ -587,7 +586,6 @@ const GRADIUM_WAV = Buffer.from(
   "UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA",
   "base64",
 );
-// Published PR454 synthetic transport fixture; not decoder/playback or live inference proof.
 const GRADIUM_OPUS = Buffer.from("OggS\0synthetic OpusHead transport fixture", "utf8");
 function respondGradium(res: ServerResponse, request: Request) {
   const body = (request.body.body ?? request.body) as Record<string, unknown>;

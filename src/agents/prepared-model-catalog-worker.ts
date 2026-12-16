@@ -38,7 +38,6 @@ import { getOrCreateWeakOwnerMap } from "../shared/weak-owner-map.js";
 import { getActiveSkillEnvKeysCore } from "../skills/runtime/env-overrides.js";
 import { captureOpenClawStateWorkerContext } from "../state/openclaw-state-worker-context.js";
 import { beginAuthProfileCredentialBatch } from "../state/user-model-account-authority.js";
-/** Runs complete model-catalog discovery outside the Gateway event loop. */
 import { captureTemplateInstallSchemaVersionFacts } from "../templates/provenance-runtime-read.js";
 import { cloneAuthProfileStore } from "./auth-profiles/clone.js";
 import { getPreparedSharedAuthStoreOwnership } from "./auth-profiles/path-resolve.js";
@@ -50,6 +49,7 @@ import {
   GATEWAY_CATALOG_WORKERS,
 } from "./prepared-model-catalog-worker.pool.js";
 import type {
+  PreparedModelCatalogHostRequest,
   PreparedModelCatalogWorkerInput,
   PreparedModelCatalogWorkerTask,
   PreparedModelWorkerCommand,
@@ -83,11 +83,6 @@ const EMPTY_CATALOG_FACTS = {
   configuredRuntimeModels: [],
 } as const satisfies PreparedModelCatalogWorkerInput["catalogFacts"];
 
-/**
- * Calls `expire` once the catalog budget of running time passes without `refresh`. A tick that
- * arrives long after it was due means the host slept or the process was stopped. Nothing could
- * progress while frozen, so that time does not count toward the budget.
- */
 function startCatalogWatchdog(expire: () => void) {
   let idleMs = 0;
   let lastTickAt = performance.now();
@@ -111,7 +106,6 @@ function startCatalogWatchdog(expire: () => void) {
   };
 }
 type CatalogPool = CatalogWorkerTaskPool;
-// Acknowledgements contain no payloads and expire with the physical singleton pool.
 const acknowledgedContexts = new WeakMap<CatalogPool, Map<string | undefined, string>>();
 type CatalogPoolBorrower = {
   agentDir: string;
@@ -129,7 +123,6 @@ type GatewayCatalogPool = {
   cache: ReturnType<typeof getPluginMetadataSnapshotCache>;
   pool: CatalogPool;
   envFingerprint: string;
-  /** Set before the owner closes the pool; a close without it means the worker failed. */
   closing?: true;
   /** Physical worker is retiring or retired on idle while logical owner fences stay live. */
   idleRetiring?: boolean;
@@ -416,8 +409,6 @@ async function getGatewayCatalogPool(
                   borrower.notifyRecovery(error);
                 }
               }
-              // Fence every old catalog before releasing the native slot. Recovery publishes new
-              // prepared owners; it never replays a failed request under its former source generation.
               const stopping = borrowers.map((borrower) => borrower.stop(error));
               await current.close(error);
               await Promise.all(stopping);
@@ -476,14 +467,12 @@ async function getGatewayCatalogPool(
         process.emitWarning(`Gateway catalog worker failed to retire: ${String(error)}`);
       });
     };
-    // Shutdown can refuse registration; do not expose retirement until release exists.
     const release = registerPreparedModelRuntimeClose(async (error) => {
       await current.close(error, "retire");
       if (gatewayCatalog.current === current) {
         gatewayCatalog.current = undefined;
       }
     });
-    // Cache retirement signals the pool before waiting for its native worker to finish.
     const releaseCache = retainPluginCache(cache);
     signal.addEventListener("abort", retire, { once: true });
     gatewayCatalog.current = current;
@@ -504,13 +493,10 @@ export function createPreparedModelCatalogWorkerInput(params: {
   const source = params.agentFacts.input;
   const env = { ...params.agentFacts.env };
   if (source.allowGatewaySubagentBinding === true && source.env === undefined) {
-    // Skill overrides belong to a turn, not the Gateway's pinned catalog environment.
     for (const key of getActiveSkillEnvKeysCore()) {
       delete env[key];
     }
   }
-  // Registries and closures stay process-local. The worker reconstructs them from this exact
-  // lifecycle plan and receives only already-materialized auth facts.
   const input: PreparedModelCatalogWorkerInput["input"] = {
     ...(source.agentId ? { agentId: source.agentId } : {}),
     agentDir: source.agentDir,
@@ -521,7 +507,6 @@ export function createPreparedModelCatalogWorkerInput(params: {
     ...(source.allowGatewaySubagentBinding ? { allowGatewaySubagentBinding: true } : {}),
     config: source.config,
   };
-  // Capture the authored pair now; structured cloning cannot carry process-local Ref provenance.
   const sourceConfigForSecrets = projectConfigOntoRuntimeSourceSnapshot(source.config);
   const configResolutionFacts = serializeConfigResolutionFacts(source.config);
   const sourceConfigResolutionFacts =
@@ -572,7 +557,6 @@ export function createPreparedModelCatalogWorkerInput(params: {
       configuredRuntimeModels: params.agentFacts.configuredRuntimeModels,
     },
     preferBuiltPluginArtifacts: params.preferBuiltPluginArtifacts === true,
-    // Receipt overlays do not change inventory identity; reuse the immutable owner's fact.
     installedIndexFingerprint: resolveInstalledManifestRegistryIndexFingerprint(
       pluginMetadataSnapshot.index,
     ),
@@ -621,7 +605,6 @@ export function createPreparedModelCatalogWorker(
     metadataProfileDefaultBindings: _metadataProfileDefaultBindings,
     ...requestInput
   } = workerInput;
-  // Parent probes retain the canonical generation; only the worker restores a cloned payload.
   const metadataSnapshot = params.pluginMetadataSnapshot;
   const superseded = () =>
     new PreparedModelRuntimePublicationSupersededError(
@@ -669,7 +652,6 @@ export function createPreparedModelCatalogWorker(
     for (const controller of captures.keys()) {
       controller.abort(stoppedError);
     }
-    // Native probes live in the parent; drain them before retiring the compute worker.
     await Promise.allSettled(captures.values());
     if (gatewayOwned) {
       await Promise.allSettled(tasks.keys());
@@ -681,7 +663,6 @@ export function createPreparedModelCatalogWorker(
     releaseProcessLifetime = undefined;
   };
   const retire = () => {
-    // Finish synchronous owner fencing and capture registration before aborting probes.
     queueMicrotask(() => {
       void stop(superseded()).catch((error: unknown) => {
         process.emitWarning(`Prepared model catalog worker failed to retire: ${String(error)}`);
@@ -735,7 +716,6 @@ export function createPreparedModelCatalogWorker(
         }
       }
       const { input } = workerInput;
-      // Worker reconstruction consumes startup auth facts even for a scoped catalog request.
       const providerScope = [...workerInput.providerIds, ...(command.providerIds ?? [])];
       const manifestRefs = listManifestSyntheticAuthProviderRefs(metadataSnapshot.index);
       const capture = withPluginRuntimeGenerationScope(
@@ -749,9 +729,6 @@ export function createPreparedModelCatalogWorker(
               command.kind === "catalog" && !command.providerIds
                 ? [
                     ...manifestRefs,
-                    // Full discovery also runs credential-only providers, whose runtime hooks can
-                    // answer for refs no manifest declares (such as the provider's own id). The
-                    // closed worker cannot probe those refs, so capture them here.
                     ...listRegistrySyntheticAuthProviderRefs(params.pluginRegistry),
                     ...workerInput.providerIds,
                   ]
@@ -792,14 +769,12 @@ export function createPreparedModelCatalogWorker(
           new CatalogWorkerTaskPool(workerInput.input.env, (result) => receiveResult(result));
       }
       const contexts = getOrCreateWeakOwnerMap(acknowledgedContexts, requestPool);
+      const publishSourceAdmission = requestPool.publishSourceAdmission;
       pending = requestPool.run(
         () => {
           assertCurrent();
           const reuse = contexts.get(context.workspaceDir) === context.fingerprint;
-          // Consume before dispatch: cancellation or a thrown worker failure cannot leave
-          // a stale acknowledgement for the next queued request. Success republishes it.
           contexts.delete(context.workspaceDir);
-          // The existing budget now bounds idle admission, renewed only by verified members.
           expire = () => {
             const failure = new PreparedModelCatalogAdmissionStalledError(
               progress?.pluginId,
@@ -823,7 +798,6 @@ export function createPreparedModelCatalogWorker(
           );
           credentials = publication;
           acceptResult = receiveResult = (result) => {
-            // Even a failed or retired catalog may have committed a credential refresh.
             publication.committed(result.authCredentials);
             publication.finish(true);
             credentials = undefined;
@@ -843,14 +817,11 @@ export function createPreparedModelCatalogWorker(
             ? requestInput
             : workerInput;
           if (!reuse && workerInput.remoteCatalog) {
-            // A queued generation may have retired; share only the publication current at dispatch.
             const transfer = captureRemoteModelCatalogWorkerTransfer(workerInput.remoteCatalog);
             if (transfer !== workerInput.remoteCatalog) {
               taskInput = { ...workerInput, remoteCatalog: transfer };
             }
           }
-          // Auth refresh returns before catalog discovery. Keep configured rows in the parent
-          // for the next catalog task, including when both commands reuse one worker.
           return {
             context,
             value:
@@ -874,7 +845,20 @@ export function createPreparedModelCatalogWorker(
             }
             progress = next;
           },
-          onRequest: async () => {
+          onRequest: async (payload, { signal }) => {
+            // SAFETY: The catalog worker is the sole producer on this private task channel.
+            const hostRequest = payload as PreparedModelCatalogHostRequest;
+            if (hostRequest?.kind === "source-admission") {
+              signal.throwIfAborted();
+              assertCurrent();
+              let accepted = false;
+              try {
+                accepted = (await publishSourceAdmission?.(hostRequest.publication)) ?? false;
+              } catch (error) {
+                process.emitWarning(`Plugin source receipt was not recorded: ${String(error)}`);
+              }
+              return { input: accepted };
+            }
             watchdog.stop();
             return {
               input: !stoppedError && params.isCurrent(),
@@ -892,7 +876,6 @@ export function createPreparedModelCatalogWorker(
         throw failure;
       }
       if (failure instanceof WorkerTaskError && failure.code === "overloaded") {
-        // Admission pressure rejects this request without retiring the prepared generation.
         throw failure;
       }
       if (
@@ -917,8 +900,6 @@ export function createPreparedModelCatalogWorker(
         !sharedOwner.idleRetired &&
         !(failure instanceof PreparedModelRuntimePublicationSupersededError)
       ) {
-        // Recovery can abort parent capture before this request receives a pool. A known
-        // borrower still joins that recovery before exposing the failed old publication.
         await sharedOwner.recover(failure).catch((recoveryError: unknown) => {
           process.emitWarning(`Gateway catalog recovery failed: ${String(recoveryError)}`);
         });
@@ -927,8 +908,6 @@ export function createPreparedModelCatalogWorker(
       await stop(failure);
       throw error;
     } finally {
-      // Failed transport replies skip validation and can dispatch the next task immediately.
-      // Release only this request's callback, never the successor's publication.
       if (receiveResult === acceptResult) {
         receiveResult = validate;
       }
@@ -969,7 +948,6 @@ export function createPreparedModelCatalogWorker(
         await saveCatalogs(message.pluginCatalogs);
         assertCurrent();
       }
-      // The request has passed its current-generation fence; restore only its captured sources.
       if (message.refreshedResponseKeys?.size) {
         invalidateLiveCatalogResponses(message.refreshedResponseKeys);
       }

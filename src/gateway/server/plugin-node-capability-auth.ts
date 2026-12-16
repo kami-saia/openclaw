@@ -1,4 +1,3 @@
-// Plugin node capability auth lets node-issued route capabilities supplement normal bearer gateway auth.
 import type { IncomingMessage } from "node:http";
 import { AUTH_RATE_LIMIT_SCOPE_SHARED_SECRET, type AuthRateLimiter } from "../auth-rate-limit.js";
 import {
@@ -82,8 +81,6 @@ export async function authorizePluginNodeCapabilityRequest(params: {
   const run = async (): Promise<GatewayAuthResult> => {
     let lastAuthFailure: GatewayAuthResult | null = null;
     if (token) {
-      // Bearer gateway auth wins when present; capability auth is only a fallback
-      // for nodes that still own the route surface after bearer auth completes.
       const authResult = await authorizeHttpGatewayConnect({
         auth: { ...auth, allowTailscale: false },
         connectAuth: { token, password: token },
@@ -91,8 +88,6 @@ export async function authorizePluginNodeCapabilityRequest(params: {
         trustedProxies,
         allowRealIpFallback,
         rateLimiter,
-        // The capability is part of this request's terminal credential set. A
-        // stale bearer must not poison the shared bucket when the fallback wins.
         deferRateLimitFailure: Boolean(capability),
         browserOriginPolicy: resolveHttpBrowserOriginPolicy(req),
       });

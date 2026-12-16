@@ -33,6 +33,7 @@ const {
   listThinkingLevelOptions,
   listThinkingLevels,
   normalizeReasoningLevel,
+  normalizeThinkLevel,
   resolveProviderThinkingLevel,
   resolveSupportedThinkingLevel,
   resolveThinkingDefaultForModel,
@@ -113,6 +114,24 @@ describe("profile-owned catalog defaults", () => {
     },
   );
 
+  it("omits the implicit request when the row offers only harness modes", () => {
+    const row = prepareProfileOwnedThinkingRow({ thinkingLevelMap: { high: null } });
+    row.compat = { ...row.compat, thinkingLevels: ["high", "ultra"] };
+    const params = input(row);
+    expect(resolveThinkingProfile(params).levels.map(({ id }) => id)).toEqual(["ultra"]);
+    expect(resolveThinkingSelectionForModel(params)).toEqual({
+      requestedLevel: "off",
+      level: "off",
+      supported: false,
+    });
+    expect(resolveThinkingSelectionForModel({ ...params, level: "high" })).toEqual({
+      requestedLevel: "high",
+      level: "off",
+      supported: false,
+    });
+    expect(mocks.profile).not.toHaveBeenCalled();
+  });
+
   it("retains intent while the actual row clamps execution, and rejects an equal unmarked copy", () => {
     const row = prepareProfileOwnedThinkingRow({ thinkingLevelMap: { high: null } });
     expect(resolveThinkingSelectionForModel(input(row))).toEqual({
@@ -165,6 +184,17 @@ describe("profile-owned catalog defaults", () => {
       level: "high",
       ...mismatch,
     });
+    expect(resolveThinkingSelectionForModel(params)).toEqual({
+      requestedLevel: "medium",
+      level: "medium",
+      supported: true,
+    });
+  });
+
+  it("ignores a size-agnostic prepared default after the row gains a total", () => {
+    const row = prepareProfileOwnedThinkingRow();
+    const params = input(row);
+    row.parameterCount = 1_000_000_000;
     expect(resolveThinkingSelectionForModel(params)).toEqual({
       requestedLevel: "medium",
       level: "medium",
@@ -517,7 +547,6 @@ describe("provider profiles", () => {
 
   it("lets a stated ladder own the profile without a default", () => {
     mocks.profile.mockReturnValue({ levels: [{ id: "high" }], defaultLevel: "high" });
-    // A mapped wire alias (xhigh -> high) stays hidden on the OpenClaw runtime too.
     const params = thinkingModel({
       api: "openai-responses",
       reasoning: true,
@@ -587,6 +616,75 @@ describe("provider profiles", () => {
       { id: "max", label: "maximum" },
     ]);
     expect(resolveThinkingDefaultForModel(thinkingModel())).toBe("adaptive");
+  });
+});
+
+describe("Persistent turn selection", () => {
+  const model = "gpt-6.3-astra";
+  const provider = "openai";
+  const row = {
+    id: model,
+    provider,
+    api: "openai-responses",
+    baseUrl: "https://api.openai.com/v1",
+    reasoning: true,
+  };
+  const compat = {
+    defaultThinkingLevel: "medium",
+    thinkingLevels: ["low", "medium", "high", "xhigh", "max", "persistent"],
+  };
+
+  it.each(["openclaw", "codex"])(
+    "keeps Persistent distinct from fixed effort on %s",
+    (agentRuntime) => {
+      const capabilities =
+        agentRuntime === "codex"
+          ? { ...compat, supportedReasoningEfforts: [...compat.thinkingLevels] }
+          : compat;
+      const params = { provider, model, agentRuntime, catalog: [{ ...row, compat: capabilities }] };
+      expect(normalizeThinkLevel("PERSISTENT")).toBe("persistent");
+      expect(resolveThinkingSelectionForModel({ ...params, level: "persistent" })).toMatchObject({
+        level: "persistent",
+        supported: true,
+      });
+      expect(resolveThinkingSelectionForModel(params).level).toBe("medium");
+      expect(resolveProviderThinkingLevel({ ...params, level: "persistent" })).toBeUndefined();
+      expect(resolveProviderThinkingLevel({ ...params, level: "ultra" })).toBe("max");
+    },
+  );
+
+  it("uses Codex account capabilities without making ChatGPT a Platform endpoint", () => {
+    const catalog = [
+      {
+        ...row,
+        api: "openai-chatgpt-responses",
+        compat: { supportedReasoningEfforts: ["low", "high", "persistent"] },
+      },
+    ];
+    expect(listThinkingLevels(provider, model, catalog, "codex")).toContain("persistent");
+    expect(listThinkingLevels(provider, model, catalog, "openclaw")).not.toContain("persistent");
+    expect(
+      listThinkingLevels(
+        provider,
+        model,
+        [{ ...row, compat: { supportedReasoningEfforts: ["medium", "high"] } }],
+        "codex",
+      ),
+    ).not.toContain("persistent");
+    expect(
+      listThinkingLevels(
+        provider,
+        model,
+        [{ ...row, compat, baseUrl: "https://example.org/v1" }],
+        "openclaw",
+      ),
+    ).not.toContain("persistent");
+    expect(listThinkingLevels(provider, model, [{ ...row, compat }], "codex")).not.toContain(
+      "persistent",
+    );
+    expect(
+      listThinkingLevels(provider, "gpt-6.2-astra", [{ ...row, id: "gpt-6.2-astra" }], "openclaw"),
+    ).not.toContain("persistent");
   });
 });
 

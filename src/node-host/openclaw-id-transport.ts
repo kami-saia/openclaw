@@ -16,7 +16,6 @@ import {
 } from "./openclaw-id-discovery.js";
 import type { NodeHostOpenClawIdTarget } from "./openclaw-id-target.js";
 
-/** W is never serialized into config, a worker descriptor or a subprocess environment. */
 export async function loadNodeTunnelKey(stateDir = resolveStateDir()): Promise<Buffer> {
   return (await loadOrCreateEndpointKey(path.join(stateDir, "node-openclaw-id", "endpoint.key")))
     .key;
@@ -33,7 +32,6 @@ export async function startNodeTunnelTransport(options: {
   stateDir?: string;
   directAddrs?: string[];
   onTerminal: (error: Error) => void;
-  /** Bridge callers see only a 502; this carries the locally built refusal reason. */
   onRefusal: (error: Error) => void;
 }) {
   if (process.platform === "win32") {
@@ -53,7 +51,6 @@ export async function startNodeTunnelTransport(options: {
       keepAliveMs: CLIENT_KEEP_ALIVE_MS,
     })
     .finally(() => key.fill(0));
-  // Serialize Discovery refreshes so probes and reconnects use the last persisted evidence.
   let refresh = Promise.resolve();
   let persistenceFailure: Error | undefined;
   let lastRefusal: string | undefined;
@@ -85,7 +82,6 @@ export async function startNodeTunnelTransport(options: {
         try {
           await options.persistTarget(assessed.target, target);
         } catch (error) {
-          // Continuing could forget verified retirement evidence that failed to reach SQLite.
           persistenceFailure = new Error(
             "Cannot save OpenClaw ID authority; repair node state and restart before reconnecting",
             { cause: error },
@@ -107,7 +103,6 @@ export async function startNodeTunnelTransport(options: {
           lastRefusal = undefined;
         },
         (error: unknown) => {
-          // Report each distinct refusal once; removal and persistence failures are terminal.
           if (
             !signal.aborted &&
             !persistenceFailure &&
@@ -117,7 +112,6 @@ export async function startNodeTunnelTransport(options: {
           ) {
             lastRefusal = error.message;
             options.onRefusal(
-              // Discovery's refusal is unsigned, so it cannot stop the host like verified removal.
               error instanceof NodeDiscoveryError && error.code === "forbidden"
                 ? new Error(
                     "Discovery does not list this node for the claw; retrying. If the owner removed this node, re-join it with a new link.",

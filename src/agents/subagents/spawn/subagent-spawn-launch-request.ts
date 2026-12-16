@@ -96,7 +96,6 @@ export function buildSubagentLaunchRequest(params: {
     cleanupBundleMcpOnRunEnd: params.spawnMode !== "session",
     extraSystemPrompt: params.childSystemPrompt,
     timeout: params.runTimeoutSeconds,
-    // Creation owns label and thinking; delayed launches preserve later session edits.
     ...(bootstrapContextMode
       ? {
           bootstrapContextMode,
@@ -113,7 +112,6 @@ export function buildSubagentLaunchRequest(params: {
   const childEntry = params.childSession.entry;
   return {
     childLaunch,
-    // Private admission facts stay attached to the live launch.
     preparedLaunch:
       childEntry?.sessionId && childEntry.lifecycleRevision
         ? {

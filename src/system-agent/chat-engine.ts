@@ -12,7 +12,6 @@ import {
   type SystemAgentSession,
   type SystemAgentTurnRunner,
 } from "./agent-turn.js";
-import type { SystemAgentApprovalClassifier } from "./approval-intent.js";
 import type { SystemAgentAssistantTurn } from "./assistant.js";
 import * as fork from "./chat-engine.fork-approval.js";
 import { SystemAgentChatHistory } from "./chat-history.js";
@@ -24,7 +23,7 @@ import {
 import {
   applyTurnDirective,
   agentHandoffReturnHint,
-  approvalQuestion,
+  createSystemAgentApprovalReply,
   createCaptureRuntime,
   formatSystemAgentTurnInput,
   finishSystemAgentPersistentOperation,
@@ -68,6 +67,7 @@ import {
 import {
   hashSystemAgentOperation,
   classifySystemAgentApprovalText,
+  isSystemAgentStandaloneDecline,
   resolveOperatorApprovalDecision,
   resolvePendingOperatorProposal,
   SYSTEM_AGENT_APPROVAL_APPLICATION_UNCONFIRMED_TEXT,
@@ -85,12 +85,10 @@ export type SystemAgentChatTurnOptions = {
 
 export type SystemAgentChatEngineOptions = fork.SystemAgentChatEngineForkOptions & {
   readonly verifiedInference?: SystemAgentVerifiedInferenceBinding;
-  /** Prepare a real inference binding only when conversational work needs it. */
   prepareInference?: () => Promise<SystemAgentVerifiedInferenceBinding>;
   yes?: boolean;
   deps?: SystemAgentCommandDeps;
   runAgentTurn?: SystemAgentTurnRunner;
-  classifyApproval?: SystemAgentApprovalClassifier;
   surface?: "cli" | "gateway";
   operatorApprovalOnly?: boolean;
   requesterAgentId?: string;
@@ -149,8 +147,6 @@ export class SystemAgentChatEngine {
       return null;
     }
     const operation = this.recordCreateAgentRequester(proposal.operation);
-    // Request provenance participates in approval identity, but reading the
-    // operator projection must not transfer ownership of a host-seeded plan.
     const described = this.pendingDescription
       ? { ...proposal, description: this.pendingDescription }
       : proposal;
@@ -166,7 +162,6 @@ export class SystemAgentChatEngine {
     terminalStatus?: "expired" | "cancelled",
   ): Promise<SystemAgentChatReply | null> {
     return await this.enqueueTurn(async () => {
-      // Approval consumes pending state before applying. Retain its host-owned provenance.
       const exactConfig = this.pendingExactConfig;
       const reply = await resolveOperatorApprovalDecision<SystemAgentChatReply>({
         decision,
@@ -222,18 +217,12 @@ export class SystemAgentChatEngine {
     }
   }
 
-  /**
-   * Project the live hosted-wizard interaction onto a rejoin reply so a
-   * reconnecting client re-renders the answer controls this session still
-   * awaits; a no-op when no wizard is active.
-   */
   decorateRejoinReply(reply: SystemAgentChatReply): SystemAgentChatReply {
-    return this.wizard.decorateReply(reply);
+    return this.decorateReply(reply);
   }
 
   async handle(text: string, options?: SystemAgentChatTurnOptions): Promise<SystemAgentChatReply> {
     return await this.enqueueTurn(async () => {
-      // Handle the whole paste before wizard, approval, or model dispatch.
       const explanation = !this.options.operatorApprovalOnly && explainPastedSystemAgentError(text);
       if (explanation) {
         return this.completeTurn(
@@ -288,8 +277,31 @@ export class SystemAgentChatEngine {
     return turn;
   }
 
+  private decorateReply(reply: SystemAgentChatReply): SystemAgentChatReply {
+    const pending =
+      !this.options.operatorApprovalOnly &&
+      !this.wizard.active &&
+      reply.action === "none" &&
+      !reply.question &&
+      !reply.handoff
+        ? this.getPendingOperatorProposal()
+        : null;
+    const approval = pending
+      ? createSystemAgentApprovalReply(pending.operation, undefined, pending.description)
+      : null;
+    return this.wizard.decorateReply(
+      approval
+        ? {
+            ...reply,
+            text: [reply.text, approval.text].filter(Boolean).join("\n\n"),
+            question: approval.question,
+          }
+        : reply,
+    );
+  }
+
   private completeTurn(reply: SystemAgentChatReply, userHistoryText: string): SystemAgentChatReply {
-    const completed = this.wizard.decorateReply(reply);
+    const completed = this.decorateReply(reply);
     this.history.appendTurn(userHistoryText, completed.text);
     return completed;
   }
@@ -422,7 +434,7 @@ export class SystemAgentChatEngine {
 
     const intent = fork.approvalOnlyGate(this.options)
       ? "other"
-      : await this.classifyApprovalIntent(text);
+      : this.classifyApprovalIntent(text);
     if (this.pending) {
       if (intent === "approve") {
         if (!this.pendingExactConfig) {
@@ -430,9 +442,11 @@ export class SystemAgentChatEngine {
         }
         return await this.applyPendingProposal(this.pending);
       }
-      if (intent === "decline") {
-        this.clearPendingProposals();
-        this.proposalResolution = "declined";
+    }
+    if (intent === "decline") {
+      this.clearPendingProposals();
+      this.proposalResolution = "declined";
+      if (isSystemAgentStandaloneDecline(text)) {
         return {
           text: "Skipped. No barnacles on config today.",
           action: "none",
@@ -444,27 +458,17 @@ export class SystemAgentChatEngine {
       this.inferenceRuntime.session.proposalRef.operation = undefined;
     }
     // FORK: intent is already "other" whenever the approval-only gate holds.
-    return await this.resolveAssistantTurn(text, intent === "approve", options?.uiContext);
+    return await this.resolveAssistantTurn(
+      text,
+      fork.approvalOnlyGate(this.options) ? false : intent === "approve",
+      options?.uiContext,
+    );
   }
 
-  private async classifyApprovalIntent(text: string): Promise<SystemAgentApprovalIntent> {
-    const literal = classifySystemAgentApprovalText(text);
-    if (this.pendingExactConfig && literal !== "other") {
-      return literal;
-    }
+  private classifyApprovalIntent(text: string): SystemAgentApprovalIntent {
     const hasProposal =
-      this.pending !== null || this.inferenceRuntime.session.proposalRef.current !== undefined;
-    if (!hasProposal) {
-      return "other";
-    }
-    const classify =
-      this.options.classifyApproval ??
-      (await import("./approval-intent.js")).classifySystemAgentApprovalIntent;
-    return await classify({
-      message: text,
-      ...(this.pending ? { proposal: describeSystemAgentPersistentOperation(this.pending) } : {}),
-      verifiedInference: this.inferenceRuntime.binding,
-    });
+      this.pending !== null || this.inference?.session.proposalRef.current !== undefined;
+    return hasProposal ? classifySystemAgentApprovalText(text) : "other";
   }
 
   private async applyPendingProposal(pending: SystemAgentOperation): Promise<SystemAgentChatReply> {
@@ -524,7 +528,6 @@ export class SystemAgentChatEngine {
       uiContext,
       this.inferenceRuntime.session.templateResult,
     );
-    // The runtime already owns recovery; a terminal failure must not start another inference turn.
     const runTurn = () =>
       agentTurn({
         input: loopInput,
@@ -570,8 +573,6 @@ export class SystemAgentChatEngine {
     if (!exactConfig) {
       await this.requireVerifiedInference();
     }
-    // All inputs (typed commands and tool directives) enter
-    // here before any wizard or handoff starts.
     if (this.options.operatorApprovalOnly && isSystemAgentNavigationOperation(recordedOperation)) {
       return {
         text: SYSTEM_AGENT_OPERATOR_NAVIGATION_HANDOFF,
@@ -642,8 +643,6 @@ export class SystemAgentChatEngine {
         (recordedOperation.kind === "plugin-install" && recordedOperation.capabilityReview))
     ) {
       this.clearPendingProposals();
-      // Validate through the executor before staging; delegated handoff copy must
-      // not turn a forbidden operation into an approvable proposal.
       const proposal = await executeSystemAgentOperation(recordedOperation, capture, {
         approved: false,
         operatorApprovalOnly: this.options.operatorApprovalOnly,
@@ -654,15 +653,13 @@ export class SystemAgentChatEngine {
       if (recordedOperation.kind === "template-install") {
         this.pendingDescription = proposal.message;
       }
-      return {
-        text: [
-          capture.read(),
-          this.options.operatorApprovalOnly ? undefined : approvalQuestion(recordedOperation),
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
-        action: "none",
-      };
+      return this.options.operatorApprovalOnly
+        ? { text: capture.read(), action: "none" }
+        : createSystemAgentApprovalReply(
+            recordedOperation,
+            capture.read(),
+            this.pendingDescription,
+          );
     }
     if (isPersistentSystemAgentOperation(recordedOperation)) {
       return await this.applyApprovedPersistentOperation(recordedOperation, undefined, exactConfig);

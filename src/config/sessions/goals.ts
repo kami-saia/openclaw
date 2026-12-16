@@ -8,6 +8,7 @@ import {
   buildCreatedSessionGoal,
   buildUpdatedSessionGoalObjective,
   buildUpdatedSessionGoalStatus,
+  SessionGoalTransitionError,
 } from "./goals-transitions.js";
 import { patchSessionEntryCore } from "./session-accessor.js";
 import { withSessionEntryReadOnlyInWorker } from "./session-entry-read-runtime.js";
@@ -33,57 +34,32 @@ type CreateSessionGoalOptions = SessionGoalStoreOptions & {
   tokenBudget?: number;
 };
 
-type UpdateSessionGoalStatusOptions = SessionGoalStoreOptions & {
+type SessionGoalMutationTarget = SessionGoalStoreOptions & {
+  expectedGoalId?: string;
+  priorAgentGoalUpdate?: Pick<SessionGoal, "id" | "updatedAt">;
+};
+
+type UpdateSessionGoalStatusOptions = SessionGoalMutationTarget & {
   status: Extract<SessionGoalStatus, "active" | "paused" | "blocked" | "complete">;
   note?: string;
 };
 
-export const MODEL_UPDATABLE_SESSION_GOAL_STATUSES = ["complete", "blocked"] as const;
-
-// FORK: sessions may resume their own paused/blocked goal via update_goal status=active.
-// Budget-limited, usage-limited and completed goals still need the user/native controls.
-export const MODEL_RESUMABLE_SESSION_GOAL_STATUSES = ["paused", "blocked"] as const;
-
-export class SessionGoalAgentResumeError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SessionGoalAgentResumeError";
+function assertGoalTarget(entry: SessionEntry, options: SessionGoalMutationTarget): void {
+  const goal = entry.goal;
+  if (options.expectedGoalId !== undefined && goal?.id !== options.expectedGoalId) {
+    throw new SessionGoalTransitionError("Goal changed or was cleared; review the current goal.");
   }
-}
-
-/** FORK: agent-initiated resume; the guard runs on the fresh row inside the commit section. */
-export async function resumeSessionGoalByAgent(
-  options: SessionGoalStoreOptions & { note?: string },
-): Promise<SessionGoal> {
-  return updateSessionGoal(
-    options,
-    (entry, now) => {
-      const accounted = accountSessionGoalUsage(entry, now);
-      if (!accounted) {
-        throw new SessionGoalAgentResumeError("goal not found");
-      }
-      if (
-        !(MODEL_RESUMABLE_SESSION_GOAL_STATUSES as readonly string[]).includes(accounted.status)
-      ) {
-        throw new SessionGoalAgentResumeError(
-          accounted.status === "active"
-            ? "goal is already active"
-            : `goal is ${accounted.status}; only the user can resume it`,
-        );
-      }
-      if (accounted.tokenBudget !== undefined && accounted.tokensUsed >= accounted.tokenBudget) {
-        throw new SessionGoalAgentResumeError(
-          "goal budget is exhausted; only the user can resume it",
-        );
-      }
-      return buildUpdatedSessionGoalStatus(
-        entry,
-        { status: "active", ...(options.note ? { note: options.note } : {}) },
-        now,
-      );
-    },
-    (goal) => `goal status changed to ${goal.status}`,
-  );
+  const prior = options.priorAgentGoalUpdate;
+  if (
+    options.actor?.type === "agent" &&
+    entry.startedAt !== undefined &&
+    entry.endedAt === undefined &&
+    goal &&
+    goal.updatedAt > Math.max(entry.startedAt, goal.createdAt) &&
+    (prior?.id !== goal.id || prior.updatedAt !== goal.updatedAt)
+  ) {
+    throw new SessionGoalTransitionError("goal changed after this turn started");
+  }
 }
 
 function nowMs(value: number | undefined): number {
@@ -105,7 +81,7 @@ function recordGoalChange(
 }
 
 export function resolveSessionGoalDisplayState(
-  entry: Pick<SessionEntry, "goal" | "totalTokens" | "totalTokensFresh" | "totalTokensVersion">,
+  entry: Parameters<typeof accountSessionGoalUsage>[0],
   now?: number,
   options?: { adoptFreshBaseline?: boolean },
 ): SessionGoal | undefined {
@@ -158,7 +134,6 @@ export async function getSessionGoal(
 ): Promise<SessionGoalSnapshot> {
   const now = nowMs(options.now);
   if (options.persist === false) {
-    // Status rendering should not write incidental budget/baseline adoption unless callers opt in.
     return withSessionEntryReadOnlyInWorker(
       { sessionKey: options.sessionKey, storePath: options.storePath },
       () => {},
@@ -224,7 +199,10 @@ export async function updateSessionGoalStatus(
 ): Promise<SessionGoal> {
   return updateSessionGoal(
     options,
-    (entry, now) => buildUpdatedSessionGoalStatus(entry, options, now),
+    (entry, now) => {
+      assertGoalTarget(entry, options);
+      return buildUpdatedSessionGoalStatus(entry, options, now);
+    },
     (goal) => `goal status changed to ${goal.status}`,
   );
 }
@@ -266,7 +244,7 @@ async function updateSessionGoal(
   return { ...updated };
 }
 
-export async function clearSessionGoal(options: SessionGoalStoreOptions): Promise<boolean> {
+export async function clearSessionGoal(options: SessionGoalMutationTarget): Promise<boolean> {
   let removed = false;
   const result = await patchSessionEntryCore(
     { sessionKey: options.sessionKey, storePath: options.storePath },
@@ -274,6 +252,7 @@ export async function clearSessionGoal(options: SessionGoalStoreOptions): Promis
       if (!entry.goal) {
         return null;
       }
+      assertGoalTarget(entry, options);
       removed = true;
       return { goal: undefined };
     },

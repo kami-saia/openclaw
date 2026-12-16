@@ -60,7 +60,6 @@ export function prepareContextFilesForPrompt<T extends EmbeddedContextFile>(
       if (a.basename !== b.basename) {
         return a.basename.localeCompare(b.basename);
       }
-      // Preserve loader precedence for shared USER defaults and the personal overlay.
       if (a.basename === "user.md") {
         return 0;
       }

@@ -4,6 +4,7 @@ import type {
   SessionsPatchManyParams,
 } from "../../../packages/gateway-protocol/src/schema/sessions-patch.js";
 import { awaitGateBeforeSettlement, withinTest } from "../../../test/helpers/promise.js";
+import { subagentRuns } from "../../agents/subagents/registry/subagent-registry-memory.js";
 import { setRuntimeConfigSnapshot } from "../../config/runtime-snapshot.js";
 import type { SessionEntry } from "../../config/sessions.js";
 import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
@@ -105,6 +106,7 @@ async function invokePatchSession(
 ) {
   const responses: Parameters<RespondFn>[] = [];
   await sessionMutationHandlers[method]?.({
+    req: { type: "req", id: method, method, params },
     params,
     client: requestClient,
     context: {
@@ -179,7 +181,7 @@ it("drains an archive behind an unrelated writer, then commits after that writer
 });
 
 it.each([
-  { change: { createdIndependently: true }, name: "promotion" },
+  { change: { createdIndependently: true as const }, name: "promotion" },
   { change: { category: "Independent" }, name: "category" },
   { change: { archivedAt: 42 }, name: "archive" },
 ])("rejects a $name race before drain and in the drain's live guard", async ({ change }) => {
@@ -194,38 +196,46 @@ it.each([
   operation.abortSignal.addEventListener("abort", () => operation.complete(), { once: true });
   const drainOwner = lifecycleDrain.prepareSessionLifecycleDrain;
   const drain = vi.spyOn(lifecycleDrain, "prepareSessionLifecycleDrain");
+  let raceOp: ReturnType<typeof replyOperation> | undefined;
   try {
-    await seedSession(key, entry);
-    // Advance metadata after archive preview but before ingress closure and cancellation.
-    let racedEntry: Awaited<ReturnType<typeof upsertSessionEntryCore>> = null;
-    drain.mockImplementationOnce(async (params) => {
-      racedEntry = await applyChange(key, change);
-      return drainOwner(params);
-    });
-    const raced = await invokePatchSession(patch);
-    expect(drain).toHaveBeenCalledOnce();
-    expectChanged(raced);
-    expect(operation.abortSignal.aborted).toBe(false);
-    expect(racedEntry).not.toBeNull();
-    expect(readSession(key)).toEqual(racedEntry);
-    expect(readSession(key)?.archivedAt).toBe(
-      "archivedAt" in change ? change.archivedAt : undefined,
-    );
-
-    // The changed row is now rejected before any drain starts.
-    drain.mockClear();
+    await seedSession(key, { ...entry, ...change });
     const before = readSession(key);
     expectChanged(await invokePatchSession(patch));
     expect(drain).not.toHaveBeenCalled();
     expect(operation.abortSignal.aborted).toBe(false);
     expect(readSession(key)).toEqual(before);
+
+    // createdIndependently is one-way sticky across replaces; test the live-drain race on a fresh unpromoted key.
+    operation.complete();
+    const raceKey = key + "-race";
+    const raceEntry = { ...entry, sessionId: entry.sessionId + "-race" };
+    const racePatch = { ...organizationTarget(raceKey, raceEntry.sessionId), expectedLifecycleRevision: raceEntry.lifecycleRevision, archived: true };
+    raceOp = replyOperation(raceKey, raceEntry.sessionId);
+    raceOp.abortSignal.addEventListener("abort", () => raceOp?.complete(), { once: true });
+    await seedSession(raceKey, raceEntry);
+    let racedEntry: Awaited<ReturnType<typeof upsertSessionEntryCore>> = null;
+    drain.mockImplementationOnce(async (params) => {
+      racedEntry = await applyChange(raceKey, change);
+      return drainOwner(params);
+    });
+    const raced = await invokePatchSession(racePatch);
+    expect(drain).toHaveBeenCalledOnce();
+    expectChanged(raced);
+    expect(raceOp.abortSignal.aborted).toBe(false);
+    expect(racedEntry).not.toBeNull();
+    expect(readSession(raceKey)).toEqual(racedEntry);
+    expect(readSession(raceKey)?.archivedAt).toBe(
+      "archivedAt" in change ? change.archivedAt : undefined,
+    );
+
   } finally {
     drain.mockRestore();
     operation.complete();
+    raceOp?.complete();
   }
 });
 
-it.each([{ createdIndependently: true }, { category: "Independent" }, { archivedAt: 42 }])(
+it.each([{ createdIndependently: true as const }, { category: "Independent" }, { archivedAt: 42 }])(
   "checks organization CAS in the admitted writer for ordinary patches: %j",
   async (change) => {
     const key = "agent:main:dashboard:writer-cas";
@@ -391,6 +401,54 @@ it("returns per-target batch outcomes without acquiring independently archived r
   expect(readSession(keys[1]!)?.archivedAt).toEqual(expect.any(Number));
 });
 
+it("prepares an idle archive without traversing unrelated subagent history", async () => {
+  const key = "agent:main:idle-archive";
+  await seedSession(key);
+  const history = Array.from({ length: 64 }, (_, index) => ({
+    runId: `unrelated-history-${index}`,
+    requesterSessionKey: `agent:main:unrelated-owner-${index}`,
+    requesterAgentId: "main",
+    requesterDisplayKey: "Unrelated owner",
+    childSessionKey: `agent:main:subagent:unrelated-history-${index}`,
+    task: "Completed synthetic work",
+    cleanup: "keep" as const,
+    createdAt: 1,
+    execution: { status: "terminal" as const, startedAt: 1, endedAt: 2 },
+  }));
+  for (const run of history) {
+    subagentRuns.set(run.runId, run);
+  }
+  const prepare = lifecycleDrain.prepareSessionLifecycleDrain;
+  const drain = vi.spyOn(lifecycleDrain, "prepareSessionLifecycleDrain");
+  const values = subagentRuns.values.bind(subagentRuns);
+  let visited = 0;
+  drain.mockImplementationOnce(async (params) => {
+    const traversal = vi.spyOn(subagentRuns, "values").mockImplementation(function* () {
+      for (const entry of values()) {
+        visited++;
+        yield entry;
+      }
+      return undefined;
+    });
+    try {
+      return await prepare(params);
+    } finally {
+      traversal.mockRestore();
+    }
+  });
+  try {
+    await patchSession(key);
+    expect(readSession(key)?.archivedAt).toEqual(expect.any(Number));
+    expect(drain).toHaveBeenCalledTimes(1);
+    expect(visited).toBe(0);
+  } finally {
+    drain.mockRestore();
+    for (const run of history) {
+      subagentRuns.delete(run.runId);
+    }
+  }
+});
+
 it("archives only the selected conversation, preserving nested and promoted child work", async () => {
   const parent = "agent:main:dashboard:archive-parent";
   await seedSession(parent, { sessionId: "parent" });
@@ -400,7 +458,7 @@ it("archives only the selected conversation, preserving nested and promoted chil
     const committed = await seedSession(key, {
       parentSessionKey: parent,
       spawnedBy: parent,
-      createdIndependently,
+      ...(createdIndependently ? { createdIndependently: true as const } : {}),
     });
     expect(committed).not.toBeNull();
     children.push({ key, entry: committed, operation: replyOperation(key) });

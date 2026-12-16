@@ -32,7 +32,6 @@ export function isPinnableSessionEntry(
   );
 }
 
-/** The sidebar hides saved references while archived or snoozed, without removing them. */
 export function personalSessionPinRank(
   ranks: ReadonlyMap<string, number>,
   key: string,

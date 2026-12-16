@@ -64,7 +64,6 @@ type ResolveCronModelSelectionParams = {
   workspaceDir: string;
 };
 
-/** Resolved provider/model pair plus the precedence source that selected it. */
 type ResolveCronModelSelectionResult =
   | {
       ok: true;
@@ -150,7 +149,6 @@ async function resolveCronThinkingCatalog(params: {
   ) {
     return catalog;
   }
-  // Thinking capability is a per-model fact; never materialize the full live catalog on cron turns.
   const hydration = loadProviderScopedThinkingCatalog({
     config: params.owner.config,
     provider: params.provider,
@@ -160,8 +158,6 @@ async function resolveCronThinkingCatalog(params: {
     agentDir: params.owner.agentDir,
     workspaceDir: params.owner.workspaceDir,
   });
-  // Native discovery can queue behind catalog renewal for longer than the cron setup watchdog.
-  // Discovery keeps running under its owner; this turn uses the admitted catalog meanwhile.
   const refreshed = await raceWithTimeout(
     hydration.then(normalizeThinkingCatalogProviders),
     CRON_THINKING_HYDRATION_WAIT_MS,
@@ -245,7 +241,6 @@ export async function resolveCronModelSelection(
     defaultProvider: DEFAULT_PROVIDER,
     manifestPlugins: owner.metadataSnapshot,
   });
-  // Overrides keep the owner's agent policy; flattened defaults only select the default model.
   const selectionParams = {
     cfg: owner.config,
     catalog: owner.modelCatalog.entries,
@@ -290,7 +285,6 @@ export async function resolveCronModelSelection(
     if (!("error" in resolved)) {
       return selection(resolved.ref, source, source === "session" ? undefined : raw);
     }
-    // Payload overrides are explicit; invalid advisory config falls through.
     return source === "payload"
       ? {
           ok: false,
