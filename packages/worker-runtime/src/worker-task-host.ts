@@ -61,6 +61,7 @@ export type WorkerTaskHost = {
   isSharedWorker?(worker: WorkerLifecycle): boolean;
   /** A serviceable reader whose physical cancellation would stop its co-tenants. */
   sharedReader?(worker: WorkerLifecycle): RetainedNativeWorker | undefined;
+  stoppedByCoTenant?(worker: WorkerLifecycle): boolean;
   createWorker(
     url: URL,
     options: Omit<WorkerOptions, "eval">,

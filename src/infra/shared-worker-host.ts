@@ -175,6 +175,7 @@ class SharedWorkerHost {
   /** Shared [activeWorkCount, workSequence] counters updated atomically by the worker isolate. */
   private readonly activeWork = new Int32Array(new SharedArrayBuffer(8));
   failure?: Error;
+  failedBy?: HostedWorkerEndpoint;
   private physicalStop?: RetainedOperation<void>;
   private servicing = false;
 
@@ -341,8 +342,11 @@ class SharedWorkerHost {
   }
 
   /** Every hosted endpoint fails explicitly; the next claim starts a replacement host. */
-  fail(cause: Error): void {
-    this.failure ??= new Error(`Shared worker host failed: ${cause.message}`, { cause });
+  fail(cause: Error, endpoint?: HostedWorkerEndpoint): void {
+    if (!this.failure) {
+      this.failure = new Error(`Shared worker host failed: ${cause.message}`, { cause });
+      this.failedBy = endpoint;
+    }
     this.stopPhysically();
   }
 
@@ -366,7 +370,7 @@ class SharedWorkerHost {
       this.failure = new Error("Shared worker host retired after its last endpoint stopped");
       this.stopPhysically();
     } else if (reply.type === "failed") {
-      this.fail(new Error(`${endpoint.kind} endpoint failed: ${reply.reason}`));
+      this.fail(new Error(`${endpoint.kind} endpoint failed: ${reply.reason}`), endpoint);
     }
   }
 
@@ -488,6 +492,11 @@ export class HostedWorkerEndpoint extends EventEmitter implements RetainedNative
     return this.stopRequested;
   }
 
+  get stoppedByCoTenant(): boolean {
+    const responsible = this.host.failedBy;
+    return responsible !== undefined && responsible !== this;
+  }
+
   canDeferLogicalStop(): boolean {
     return (
       this.logicalStop &&
@@ -542,7 +551,7 @@ export class HostedWorkerEndpoint extends EventEmitter implements RetainedNative
         this.host.send({ type: "stop", id: this.id });
         this.armStopDeadline(now);
       } else {
-        this.host.fail(new Error(`${this.kind} endpoint required physical termination`));
+        this.host.fail(new Error(`${this.kind} endpoint required physical termination`), this);
       }
     }
     return this.stopped.operation;
@@ -577,7 +586,7 @@ export class HostedWorkerEndpoint extends EventEmitter implements RetainedNative
       return;
     }
     this.clearStopDeadline();
-    this.host.fail(new Error(`${this.kind} endpoint did not stop`));
+    this.host.fail(new Error(`${this.kind} endpoint did not stop`), this);
   }
 
   private clearStopDeadline(): void {
