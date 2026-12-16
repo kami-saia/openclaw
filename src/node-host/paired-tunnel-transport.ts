@@ -123,6 +123,8 @@ export async function startNodePairedTunnelTransport(options: {
       })
       .finally(() => seed.fill(0));
 
+    // Gateway sends WS ticks every 30s (TICK_INTERVAL_MS); only probe a pinned paired tunnel
+    // after genuine receive silence (>45s) instead of dialing every 5s.
     const session = new NodeTunnelConnection({
       endpoint,
       resolveTarget: async () => ({
@@ -130,6 +132,8 @@ export async function startNodePairedTunnelTransport(options: {
         relayUrl: options.target.relayUrl,
       }),
       directAddrs: options.directAddrs,
+      livenessSilenceMs: 45_000,
+      livenessReprobeMs: 30_000,
       onTerminal: (error) => {
         // Ignore late not_a_member/revoked closes from a retired bootstrap generation.
         if (closed || active.id !== genId) {
@@ -147,6 +151,7 @@ export async function startNodePairedTunnelTransport(options: {
   try {
     bridge = await startIrohLocalBridge({
       getConnection: () => active.session.connection(),
+      onActivity: (conn) => active.session.noteActivity(conn),
       mode: options.bridgeMode,
       contextPath: options.contextPath,
       unavailableBody: "Paired tunnel unavailable",

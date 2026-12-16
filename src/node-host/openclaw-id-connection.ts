@@ -15,12 +15,15 @@ import { NodeDiscoveryError, OpenClawIdNodeRemovedError } from "./openclaw-id-di
 export class NodeTunnelConnection {
   private current?: Promise<Connection>;
   private connected?: Connection;
+  private lastActivity = 0;
   private lastProbe = 0;
   private terminal?: Error;
   private readonly abort = new AbortController();
   private backoff = RELAY_DENIAL_BACKOFF_INITIAL_MS;
   private nextDialAt = 0;
   private probing = false;
+  private readonly livenessSilenceMs?: number;
+  private readonly livenessReprobeMs: number;
   private readonly timer: ReturnType<typeof setInterval>;
 
   constructor(
@@ -28,11 +31,24 @@ export class NodeTunnelConnection {
       endpoint: Endpoint;
       resolveTarget: (signal: AbortSignal) => Promise<{ serverKey: string; relayUrl?: string }>;
       directAddrs?: string[];
+      /** When set, liveness probes only fire after this many ms of receive silence on the active connection. */
+      livenessSilenceMs?: number;
+      /** Minimum interval between probes (defaults to LIVENESS_REPROBE_MS). */
+      livenessReprobeMs?: number;
       onTerminal: (error: Error) => void;
     },
   ) {
+    this.livenessSilenceMs = options.livenessSilenceMs;
+    this.livenessReprobeMs = options.livenessReprobeMs ?? LIVENESS_REPROBE_MS;
     this.timer = setInterval(() => void this.probe(), LIVENESS_SILENCE_MS);
     this.timer.unref();
+  }
+
+  /** Records inbound frame activity for the currently active connection; ignores stale connections. */
+  noteActivity(conn: Connection): void {
+    if (conn === this.connected) {
+      this.lastActivity = Date.now();
+    }
   }
 
   pathKind(): string {
@@ -125,6 +141,21 @@ export class NodeTunnelConnection {
     }
   }
 
+  private installConnection(conn: Connection, pending: Promise<Connection>): void {
+    this.current = pending;
+    this.connected = conn;
+    this.lastActivity = Date.now();
+    void conn.closed().then((close) => {
+      if (this.current === pending) {
+        this.current = undefined;
+        this.connected = undefined;
+      }
+      try {
+        this.checkClosed(close.code);
+      } catch {}
+    });
+  }
+
   async connection(): Promise<Connection> {
     this.checkStopped();
     if (!this.current) {
@@ -132,16 +163,11 @@ export class NodeTunnelConnection {
       this.current = pending;
       void pending.then(
         (conn) => {
-          this.connected = conn;
-          return conn.closed().then((close) => {
-            if (this.current === pending) {
-              this.current = undefined;
-              this.connected = undefined;
-            }
-            try {
-              this.checkClosed(close.code);
-            } catch {}
-          });
+          if (this.current === pending) {
+            this.installConnection(conn, pending);
+          } else {
+            conn.close(CONNECTION_CLOSE.shutdown, "superseded dial");
+          }
         },
         () => {
           if (this.current === pending) {
@@ -154,9 +180,11 @@ export class NodeTunnelConnection {
   }
 
   private async probe(): Promise<void> {
+    const now = Date.now();
     if (
       !this.connected ||
-      Date.now() - this.lastProbe < LIVENESS_REPROBE_MS ||
+      (this.livenessSilenceMs !== undefined && now - this.lastActivity < this.livenessSilenceMs) ||
+      now - this.lastProbe < this.livenessReprobeMs ||
       this.probing ||
       this.terminal ||
       this.abort.signal.aborted
@@ -164,13 +192,31 @@ export class NodeTunnelConnection {
       return;
     }
     this.probing = true;
-    this.lastProbe = Date.now();
+    this.lastProbe = now;
     const current = this.connected;
+    const activityBeforeProbe = this.lastActivity;
     try {
       const probe = await this.dial();
-      probe.close(CONNECTION_CLOSE.shutdown, "probe complete");
+      if (
+        this.livenessSilenceMs !== undefined &&
+        this.connected === current &&
+        this.lastActivity <= activityBeforeProbe &&
+        !this.terminal &&
+        !this.abort.signal.aborted
+      ) {
+        this.installConnection(probe, Promise.resolve(probe));
+        current.close(CONNECTION_CLOSE.claw_lost, "liveness probe rotated silent connection");
+      } else {
+        probe.close(CONNECTION_CLOSE.shutdown, "probe complete");
+      }
     } catch {
-      current.close(CONNECTION_CLOSE.claw_lost, "claw lost");
+      if (
+        this.terminal ||
+        this.livenessSilenceMs === undefined ||
+        (this.connected === current && this.lastActivity <= activityBeforeProbe)
+      ) {
+        current.close(CONNECTION_CLOSE.claw_lost, "claw lost");
+      }
     } finally {
       this.probing = false;
     }

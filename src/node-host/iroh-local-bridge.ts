@@ -95,6 +95,7 @@ export type IrohLocalBridge = {
  */
 export async function startIrohLocalBridge(options: {
   getConnection: () => Promise<Connection>;
+  onActivity?: (conn: Connection) => void;
   mode?: IrohLocalBridgeMode;
   contextPath?: string;
   unavailableBody?: string;
@@ -123,6 +124,9 @@ export async function startIrohLocalBridge(options: {
     await writeFrame(stream.send, encodeHead(head));
     const next = async (limit?: number) => {
       const frame = await reader.next(limit);
+      if (frame !== null) {
+        options.onActivity?.(conn);
+      }
       return frame;
     };
     return { ...stream, next };
