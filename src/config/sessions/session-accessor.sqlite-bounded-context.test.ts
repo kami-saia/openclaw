@@ -947,3 +947,121 @@ it.for(["unbounded", "reset"] as const)(
     expect(readSessionTranscriptMessageEventCount(scope)).toBe(historyBefore + 1);
   },
 );
+
+it("skips pre-compaction messages on bounded reads while preserving pre-boundary system-prompt checkpoint across fact coverage", async ({
+  scope,
+}) => {
+  const marker = "discarded-pre-compaction-payload";
+  const systemPrompt = (id: string, parentId: string, data: Record<string, unknown>) =>
+    appendTranscriptEvent(scope, {
+      type: "custom",
+      customType: "openclaw.system-prompt",
+      id,
+      parentId,
+      timestamp: "2026-08-30T00:00:00.000Z",
+      data,
+    });
+  await persist(scope, [
+    user("discarded-1", null, marker + "-1"),
+    assistant("discarded-2", "discarded-1", marker + "-2"),
+  ]);
+  await systemPrompt("pre-checkpoint", "discarded-2", {
+    prefix: "pre-compaction-prompt",
+    restart: false,
+  });
+  await persist(scope, [user("kept", "pre-checkpoint", "kept turn")]);
+  await appendTranscriptEvent(scope, compaction("comp-1", "kept", "kept", "Compacted summary"));
+  await persist(scope, [assistant("tail", "comp-1", "latest reply")]);
+  await waitProjection(scope);
+
+  const database = openOpenClawAgentDatabase({ agentId: scope.agentId });
+  const { db } = database;
+  const acquisition = observePayloadAcquisition(db, marker, () => {
+    db.exec("SAVEPOINT pre_cp_fact_parity");
+    try {
+      const full = boundedContext(scope, {
+        maxBytes: 32_768,
+        maxEvents: 100,
+        transaction: database,
+      });
+      expect(eventIds(full.events)).toEqual([
+        scope.sessionId,
+        "pre-checkpoint",
+        "kept",
+        "comp-1",
+        "tail",
+      ]);
+      expect(full.truncated).toBe(false);
+      for (const predicate of ["AND seq % 2 = 0", ""]) {
+        db.prepare(
+          `DELETE FROM session_transcript_active_event_facts WHERE session_id = ? ${predicate}`,
+        ).run(scope.sessionId);
+        const rerun = boundedContext(scope, {
+          maxBytes: 32_768,
+          maxEvents: 100,
+          transaction: database,
+        });
+        expect(rerun).toEqual(full);
+      }
+    } finally {
+      db.exec("ROLLBACK TO pre_cp_fact_parity; RELEASE pre_cp_fact_parity");
+    }
+  });
+  expect(acquisition.acquiredBytes).toBe(0);
+});
+
+it("does not resurrect a pre-compaction checkpoint when a post-compaction checkpoint overflows maxBytes", async ({
+  scope,
+}) => {
+  const systemPrompt = (id: string, parentId: string, data: Record<string, unknown>) =>
+    appendTranscriptEvent(scope, {
+      type: "custom",
+      customType: "openclaw.system-prompt",
+      id,
+      parentId,
+      timestamp: "2026-08-30T00:00:00.000Z",
+      data,
+    });
+  await persist(scope, [user("old", null, "old")]);
+  await systemPrompt("old-cp", "old", { prefix: "tiny", restart: false });
+  await persist(scope, [user("kept", "old-cp", "kept")]);
+  await appendTranscriptEvent(scope, compaction("comp-1", "kept", "kept", "summary"));
+  await systemPrompt("new-huge-cp", "comp-1", { prefix: "H".repeat(8192), restart: false });
+  await persist(scope, [assistant("tail", "new-huge-cp", "reply")]);
+  await waitProjection(scope);
+
+  // Tight budget that fits header + comp-1 + tail, but NOT new-huge-cp (8KB).
+  // Selection must truncate at new-huge-cp and must NOT resurrect old-cp.
+  const tight = readContext(scope, 2048, 100);
+  expect(eventIds(tight.events)).toEqual([scope.sessionId, "comp-1", "tail"]);
+  expect(tight.truncated).toBe(true);
+});
+
+it("preserves pending background results spanning a compaction boundary", async ({ scope }) => {
+  const pending = {
+    ...makeAgentAssistantMessage({
+      provider: "openclaw",
+      model: "automation-result",
+      content: [{ type: "text" as const, text: "Pending bg result" }],
+    }),
+    excludeFromContext: true,
+    openclawModelPlacement: "pending",
+  };
+  await persist(scope, [
+    user("old", null, "old"),
+    transcriptMessage("bg-pending", "old", pending),
+    user("kept", "bg-pending", "kept"),
+  ]);
+  await appendTranscriptEvent(scope, compaction("comp-1", "kept", "kept", "summary"));
+  await persist(scope, [assistant("tail", "comp-1", "latest")]);
+  await waitProjection(scope);
+
+  const context = readContext(scope, 32_768, 100);
+  expect(eventIds(context.events)).toEqual([
+    scope.sessionId,
+    "bg-pending",
+    "kept",
+    "comp-1",
+    "tail",
+  ]);
+});

@@ -257,7 +257,7 @@ export function createSessionTranscriptActiveContextReader(
       ? undefined
       : resolveTranscriptBoundaryWindow(projection, "context", fence?.beforeRawSeq);
     const retained =
-      !limits && window?.boundaryType === "compaction" ? [] : (window?.keptMessagePositions ?? []);
+      window?.boundaryType === "compaction" ? [] : (window?.keptMessagePositions ?? []);
     const retainedPositions = limits ? retained.slice(-(limits.maxEvents + 1)) : retained;
     const startPosition =
       window?.boundaryType === "compaction"
@@ -316,49 +316,116 @@ export function createSessionTranscriptActiveContextReader(
       }
     }
     const activeMetadata = selectActiveTranscriptMetadataRows(projection.database);
+    const postgres = isPostgresSqlConnection(projection.database.db);
+    const buildPromptCheckpointExpr = (navExpr: ReturnType<typeof sql<string>>) => {
+      const field = (path: string) => jsonPathValue(projection.database.db, navExpr, sql.lit(path));
+      return /* kysely-allow-raw: dependency navigation classifies non-restart system-prompt checkpoints. */ sql<
+        number | null
+      >`CASE WHEN ${postgres ? jsonNativeFieldsValid(projection.database.db, navExpr) : sql.lit(1)}
+        THEN CASE WHEN ${field("$.customType")} = 'openclaw.system-prompt'
+          AND ${field("$.data.restart")}
+            <> ${jsonPathValue(projection.database.db, sql.lit('{"value":true}'), sql.lit("$.value"))}
+        THEN 1 END END`;
+    };
     const checkpointNavigation =
       /* kysely-allow-raw: fixed stored-facts navigation column joined by the metadata query. */ sql.ref<string>(
         "facts.dependency_navigation_json",
       );
-    const checkpointField = (path: string) =>
-      jsonPathValue(projection.database.db, checkpointNavigation, sql.lit(path));
-    const promptCheckpoint = /* kysely-allow-raw: stored dependency navigation classifies checkpoints without payload reads. */ sql<
-      number | null
-    >`CASE WHEN ${isPostgresSqlConnection(projection.database.db) ? jsonNativeFieldsValid(projection.database.db, checkpointNavigation) : sql.lit(1)}
-      THEN CASE WHEN ${checkpointField("$.customType")} = 'openclaw.system-prompt'
-        AND ${checkpointField("$.data.restart")}
-          <> ${jsonPathValue(projection.database.db, sql.lit('{"value":true}'), sql.lit("$.value"))}
-      THEN 1 END END`;
+    const promptCheckpoint = buildPromptCheckpointExpr(checkpointNavigation);
+    const withLegacyAwarePromptCheckpoint = (query: typeof activeMetadata) =>
+      query.select((eb) => {
+        const nav = /* kysely-allow-raw: covered facts avoid payload reads; legacy/absent facts fall back identically to dependencies. */ sql<string>`CASE WHEN facts.seq IS NOT NULL THEN facts.dependency_navigation_json ELSE (${eb
+          .selectFrom("transcript_events as event")
+          .select(
+            transcriptEventDependencyNavigationSql(
+              projection.database.db,
+              eb.ref("active.context_eligible"),
+            ).as("navigation_json"),
+          )
+          .whereRef("event.session_id", "=", "active.session_id")
+          .whereRef("event.seq", "=", "active.event_seq")}) END`;
+        return buildPromptCheckpointExpr(nav).as("prompt_checkpoint");
+      });
     const boundarySeq = boundary?.seq;
-    const metadata = iterateSqliteQuerySync(
-      projection.database.db,
-      activeMetadata
-        .select(promptCheckpoint.as("prompt_checkpoint"))
-        .where("active.session_id", "=", projection.resolved.sessionId)
-        .$if(fence !== undefined, (query) =>
-          query.where("active.event_seq", "<", fence!.beforeRawSeq),
-        )
-        .where((eb) => {
-          const eligible = eb.and([
-            eb("active.context_eligible", "=", 1),
-            ...(!limits && startPosition !== undefined
-              ? [eb("active.active_position", ">=", startPosition)]
-              : []),
-          ]);
-          return retainedPositions.length > 0
-            ? eb.or([
-                eligible,
-                eb(
-                  "active.message_position",
-                  "in",
-                  transcriptPositionSet(projection, retainedPositions),
-                ),
-              ])
-            : eligible;
-        })
-        .orderBy("active.active_position", "desc")
-        .$if(limits !== undefined, (query) => query.limit(limits!.maxEvents + 1)),
-    );
+    const boundedCompactionWindow =
+      limits !== undefined &&
+      startPosition !== undefined &&
+      window?.boundaryType === "compaction" &&
+      retainedPositions.length === 0;
+    const applyStartBound = startPosition !== undefined && (!limits || boundedCompactionWindow);
+    const primaryQuery = (
+      boundedCompactionWindow
+        ? withLegacyAwarePromptCheckpoint(activeMetadata)
+        : activeMetadata.select(promptCheckpoint.as("prompt_checkpoint"))
+    )
+      .where("active.session_id", "=", projection.resolved.sessionId)
+      .$if(fence !== undefined, (query) =>
+        query.where("active.event_seq", "<", fence!.beforeRawSeq),
+      )
+      .where((eb) => {
+        const eligible = eb.and([
+          eb("active.context_eligible", "=", 1),
+          ...(applyStartBound ? [eb("active.active_position", ">=", startPosition!)] : []),
+        ]);
+        return retainedPositions.length > 0
+          ? eb.or([
+              eligible,
+              eb(
+                "active.message_position",
+                "in",
+                transcriptPositionSet(projection, retainedPositions),
+              ),
+            ])
+          : eligible;
+      })
+      .orderBy("active.active_position", "desc")
+      .$if(limits !== undefined, (query) => query.limit(limits!.maxEvents + 1));
+    const primaryMetadata = iterateSqliteQuerySync(projection.database.db, primaryQuery);
+    const metadata = boundedCompactionWindow
+      ? (function* () {
+          let sawPromptCheckpoint = false;
+          for (const row of primaryMetadata) {
+            if (row.prompt_checkpoint === 1) {
+              sawPromptCheckpoint = true;
+            }
+            yield row;
+          }
+          if (!sawPromptCheckpoint) {
+            const fallbackCheckpoint = executeSqliteQueryTakeFirstSync(
+              projection.database.db,
+              db
+                .selectFrom(
+                  withLegacyAwarePromptCheckpoint(activeMetadata)
+                    .where("active.session_id", "=", projection.resolved.sessionId)
+                    .where("active.context_eligible", "=", 1)
+                    .where("active.active_position", "<", startPosition!)
+                    .$if(fence !== undefined, (query) =>
+                      query.where("active.event_seq", "<", fence!.beforeRawSeq),
+                    )
+                    .$if(!projection.hasUnindexedPrefix, (query) =>
+                      query.where(
+                        "active.event_seq",
+                        "in",
+                        db
+                          .selectFrom("transcript_event_identities")
+                          .select("seq")
+                          .where("session_id", "=", projection.resolved.sessionId)
+                          .where("event_type", "=", "custom"),
+                      ),
+                    )
+                    .as("pre_boundary_checkpoint"),
+                )
+                .selectAll()
+                .where("prompt_checkpoint", "=", 1)
+                .orderBy("active_position", "desc")
+                .limit(1),
+            );
+            if (fallbackCheckpoint) {
+              yield fallbackCheckpoint;
+            }
+          }
+        })()
+      : primaryMetadata;
     const selection = selectBoundedContextRows(
       metadata,
       headerBytes,
@@ -393,7 +460,6 @@ export function createSessionTranscriptActiveContextReader(
       /* kysely-allow-raw: fixed materialized navigation column shared by dependency predicates. */ sql.ref<string>(
         "dependency.navigation_json",
       );
-    const postgres = isPostgresSqlConnection(projection.database.db);
     const dependencyNative = jsonNativeFieldsValid(projection.database.db, dependencyNavigation);
     const dependencyField = <T = string | null>(path: string) => {
       const value = jsonPathValue<T>(projection.database.db, dependencyNavigation, sql.val(path));
