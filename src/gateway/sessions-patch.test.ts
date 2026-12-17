@@ -463,6 +463,27 @@ describe("gateway sessions patch", () => {
     expect(read.agentStatus).toBeUndefined();
   });
 
+  test.each([
+    ["agent:main:subagent:deleted-child", { unread: false }],
+    ["agent:main:subagent:deleted-child", { unread: true }],
+    ["agent:main:main", { unread: false }],
+    ["agent:main:main", { unread: true }],
+    ["agent:main:subagent:deleted-child", { pinned: true }],
+    ["agent:main:main", { pinned: false }],
+  ] as const)(
+    "rejects unread and pin patches on missing session %s without creating a hollow entry",
+    async (storeKey, patchFields) => {
+      const store: Record<string, SessionEntry> = {};
+      const result = await runPatch({
+        store,
+        storeKey,
+        ...patchFields,
+      });
+      expectPatchError(result, `session not found: ${storeKey}`);
+      expect(store[storeKey]).toBeUndefined();
+    },
+  );
+
   test("commits read and unread marks without ageing the session row", async () => {
     const store = mainStoreEntry({
       markedUnreadAt: 40,

@@ -2,6 +2,7 @@ import type { SessionsPatchParams } from "../../packages/gateway-protocol/src/in
 import { assertRequiredWorkerSelection } from "../config/required-worker-profile.js";
 import type { InternalSessionEntry as SessionEntry } from "../config/sessions.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
+import { isSubagentSessionKey } from "../routing/session-key.js";
 import {
   isAgentHarnessSessionKeyOwnedBy,
   resolveMissingAgentHarnessSessionError,
@@ -40,6 +41,17 @@ export function validateSessionPatchAdmission(params: {
     : resolveMissingAgentHarnessSessionError(storeKey, params.existingEntry);
   if (harnessSessionError) {
     return invalid(harnessSessionError);
+  }
+  // FORK: never resurrect a missing/deleted session via unread flags, unpinning,
+  // or pinning a missing subagent session (e.g. late sessions.patch({ key, unread: false })
+  // after cleanup:"delete"). Pinning an uninitialized ordinary session stays allowed.
+  if (
+    !params.existingEntry?.sessionId &&
+    (typeof patch.unread === "boolean" ||
+      patch.pinned === false ||
+      (patch.pinned === true && isSubagentSessionKey(storeKey)))
+  ) {
+    return invalid(`session not found: ${storeKey}`);
   }
   if (
     typeof patch.archived === "boolean" ||
