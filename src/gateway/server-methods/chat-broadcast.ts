@@ -114,7 +114,12 @@ function broadcastChatPayload(
 }
 
 type ChatTerminal =
-  | { state: "final" | "aborted"; message?: Record<string, unknown>; stopReason?: string }
+  | {
+      state: "final" | "aborted";
+      message?: Record<string, unknown>;
+      stopReason?: string;
+      suppressNotification?: boolean;
+    }
   | {
       state: "error";
       errorMessage?: string;
@@ -147,6 +152,15 @@ function broadcastChatFrame(
   }
   const seq = nextChatSeq(params.context, params.runId);
   const payloadAgentId = parseAgentSessionKey(params.sessionKey) ? undefined : params.agentId;
+  const notificationRun =
+    params.state === "delta"
+      ? undefined
+      : (params.notificationRun ?? captureNotificationRunFacts(params.runId));
+  const suppressFinalNotification =
+    params.state === "final" &&
+    (params.suppressNotification === false
+      ? false
+      : params.suppressNotification === true || notificationRun?.suppressNotification === true);
   const frame =
     params.state === "delta"
       ? {
@@ -163,6 +177,7 @@ function broadcastChatFrame(
             state: params.state,
             message: projectTerminalMessage(params.state, params.message),
             ...(params.stopReason ? { stopReason: params.stopReason } : {}),
+            ...(suppressFinalNotification ? { suppressNotification: true as const } : {}),
           }
         : {
             state: params.state,
@@ -184,10 +199,6 @@ function broadcastChatFrame(
     (group
       ? { group, settle: params.state === "final" || params.state === "error" ? true : undefined }
       : undefined);
-  const notificationRun =
-    params.state === "delta"
-      ? undefined
-      : (params.notificationRun ?? captureNotificationRunFacts(params.runId));
   const opts: GatewayBroadcastOpts = {
     ...(excludeClientCapability ? { excludeClientCapability } : {}),
     ...(notificationRun ? { notificationRun } : {}),
@@ -271,7 +282,10 @@ export function broadcastChatTerminal(params: ChatTerminalBroadcastParams & Chat
 }
 
 export function broadcastChatFinal(
-  params: ChatTerminalBroadcastParams & { message?: Record<string, unknown> },
+  params: ChatTerminalBroadcastParams & {
+    message?: Record<string, unknown>;
+    suppressNotification?: boolean;
+  },
 ): void {
   broadcastChatTerminal({ ...params, state: "final" });
 }

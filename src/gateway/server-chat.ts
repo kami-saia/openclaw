@@ -509,6 +509,9 @@ export function createAgentEventHandler({
                   : {}),
                 ...(terminalStopReason && { stopReason: terminalStopReason }),
                 ...(terminalState === "done" && yieldedWaiting ? { yielded: true as const } : {}),
+                ...(terminalState === "done" && notificationRun?.suppressNotification === true
+                  ? { suppressNotification: true as const }
+                  : {}),
                 message,
               };
               if (payload.message) {

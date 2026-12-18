@@ -197,6 +197,7 @@ export function resolveEventNotificationIntent(
     event === "chat" &&
     value.state === "final" &&
     value.yielded !== true &&
+    value.suppressNotification !== true &&
     ((isRecord(value.message) && value.message.role === "assistant") ||
       opts?.notificationRun?.replied === true) &&
     !isTranscriptOnlyOpenClawAssistantMessage(value.message)

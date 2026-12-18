@@ -638,4 +638,71 @@ describe("createTranscriptUpdateBroadcastHandler", () => {
       ]);
     },
   );
+
+  it("captures suppressNotification synchronously at ingress even if run context clears before async projection", async () => {
+    const { clearAgentRunContext, registerAgentRunContext } =
+      await import("../infra/agent-run-registry.js");
+    const runId = "run-session-msg-race";
+    registerAgentRunContext(runId, {
+      sessionKey: "agent:main:main",
+      suppressNotification: true,
+    });
+    const { broadcastToConnIds, handler } = createHandler(true);
+    try {
+      // Enqueue first update to hold the async lane, then enqueue suppressed assistant update
+      const first = handler({
+        ...directUpdate("m-0", "Lead-in"),
+        runId: "run-other",
+      });
+      const suppressed = handler({
+        ...directUpdate("m-1", "Inter-session assistant reply"),
+        runId,
+      });
+      // Clear run context BEFORE the queued suppressed update executes its async projection
+      clearAgentRunContext(runId);
+      await Promise.all([first, suppressed]);
+      const payloads = broadcastToConnIds.mock.calls.map((c) => c[1] as Record<string, unknown>);
+      const targetPayload = payloads.find((item) => item.messageId === "m-1");
+      expect(targetPayload).toBeDefined();
+      expect(targetPayload?.suppressNotification).toBe(true);
+    } finally {
+      clearAgentRunContext(runId);
+    }
+  });
+
+  it("exempts explicit message-tool-source-reply mirrors from suppressNotification without unmuting later ordinary assistant messages", async () => {
+    const { clearAgentRunContext, registerAgentRunContext } =
+      await import("../infra/agent-run-registry.js");
+    const runId = "run-progress-then-ordinary";
+    registerAgentRunContext(runId, {
+      sessionKey: "agent:main:main",
+      suppressNotification: true,
+    });
+    const { broadcastToConnIds, handler } = createHandler(true);
+    try {
+      // 1. Explicit message(action=send) progress/final mirror must NOT carry suppressNotification
+      const explicitUpdate = directUpdate("m-explicit", "Direct alert to user");
+      await handler({
+        ...explicitUpdate,
+        runId,
+        message: {
+          ...(explicitUpdate.message as Record<string, unknown>),
+          openclawDeliveryMirror: { kind: "message-tool-source-reply", final: false },
+        },
+      });
+      // 2. Subsequent ordinary assistant message on the SAME run must STILL be suppressed
+      await handler({
+        ...directUpdate("m-ordinary", "Ordinary inter-session wrap-up"),
+        runId,
+      });
+      const payloads = broadcastToConnIds.mock.calls.map((c) => c[1] as Record<string, unknown>);
+      const explicitPayload = payloads.find((item) => item.messageId === "m-explicit");
+      const ordinaryPayload = payloads.find((item) => item.messageId === "m-ordinary");
+      expect(explicitPayload).toBeDefined();
+      expect(explicitPayload).not.toHaveProperty("suppressNotification");
+      expect(ordinaryPayload?.suppressNotification).toBe(true);
+    } finally {
+      clearAgentRunContext(runId);
+    }
+  });
 });

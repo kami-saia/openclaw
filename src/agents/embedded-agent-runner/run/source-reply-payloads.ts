@@ -50,7 +50,11 @@ export function buildSourceReplyPayloadState(params: {
       ...(payload.interactive ? { interactive: payload.interactive } : {}),
       ...(payload.channelData ? { channelData: payload.channelData } : {}),
     });
-    setReplyPayloadMetadata(reply, { sourceReplyFinal: payload.sourceReplyFinal });
+    setReplyPayloadMetadata(reply, {
+      sourceReplyFinal: payload.sourceReplyFinal,
+      // FORK: distinguish explicit message(action="send") deliveries from host notices, /fork, and plugin bindings
+      ...(!payload.toolAuthored ? { explicitMessageToolSourceReply: true as const } : {}),
+    });
     if (params.sessionKey) {
       const idempotencyKey =
         payload.idempotencyKey ??

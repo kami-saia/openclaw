@@ -155,7 +155,7 @@ export function createChatSendLateReplyFinalizer(
         session: { ...session, clientRunId: runId },
         suppressFinal: completion.kind === "failed" || completion.kind === "aborted",
         settleCommittedMedia: params.settleCommittedMedia,
-        publishMessage: (message, deliveryAuthorized, releaseAuthority) => {
+        publishMessage: (message, deliveryAuthorized, releaseAuthority, publishOpts) => {
           publicationStarted = true;
           if (completion.kind === "progress") {
             const text = typeof message?.text === "string" ? message.text : undefined;
@@ -177,6 +177,7 @@ export function createChatSendLateReplyFinalizer(
             broadcastChatTerminal({
               ...broadcastParams,
               state: "final",
+              ...(publishOpts?.explicitSourceReply ? { suppressNotification: false } : {}),
               message: appendChatCanvasBlocksToMessage(
                 message ??
                   (canvas.length
@@ -277,6 +278,7 @@ async function finalizeChatSendAgentReplyPayloads(
       message: Record<string, unknown> | undefined,
       deliveryAuthorized: () => boolean,
       releaseAuthority: () => void,
+      options?: { explicitSourceReply?: boolean },
     ) => boolean;
     isCurrent?: () => boolean;
     settleCommittedMedia?: BoundCommittedMediaSettlement;
@@ -513,6 +515,19 @@ async function finalizeChatSendAgentReplyPayloads(
       }
       return state.broadcastContent;
     });
+    // FORK: Only exempt a broadcast chat final from suppressNotification when the outgoing
+    // message itself carries a published explicit message(action="send") final payload
+    // (not truncated-reply notices, /fork replies, plugin bindings, or progress sends).
+    const hasPublishedExplicitSourceReply = agentRunReplyPayloads.some((payload, replyIndex) => {
+      const state = sourceReplyContentStates[replyIndex];
+      if (!state || state.broadcastContent.length === 0) {
+        return false;
+      }
+      const metadata = getReplyPayloadMetadata(payload);
+      return (
+        metadata?.explicitMessageToolSourceReply === true && metadata.sourceReplyFinal !== false
+      );
+    });
     const sourceReplyText = extractAssistantDisplayText(sourceReplyContent);
     const message = sourceReplyContent.length
       ? {
@@ -532,7 +547,9 @@ async function finalizeChatSendAgentReplyPayloads(
         emitFirstAssistantServerTiming();
       }
       if (params.publishMessage) {
-        authorityTransferred = params.publishMessage(message, deliveryAuthorized, release);
+        authorityTransferred = params.publishMessage(message, deliveryAuthorized, release, {
+          explicitSourceReply: hasPublishedExplicitSourceReply,
+        });
       } else if (message) {
         broadcastChatFinal({
           terminalEntry: params.terminalEntry,
@@ -541,6 +558,7 @@ async function finalizeChatSendAgentReplyPayloads(
           sessionKey,
           agentId,
           message,
+          ...(hasPublishedExplicitSourceReply ? { suppressNotification: false } : {}),
         });
       }
     }

@@ -622,6 +622,7 @@ export type NotificationRunFacts = Readonly<{
     import("../../infra/agent-run-registry.types.js").AgentRunContext["iosCompletion"]
   > & { sessionId: string; sessionKey: string; agentId?: string };
   automation: boolean;
+  suppressNotification?: true;
   replied?: true;
   replyOrigin?: Readonly<{ channel: string; accountId?: string; to?: string }>;
 }>;

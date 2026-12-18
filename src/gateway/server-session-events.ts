@@ -17,13 +17,17 @@ import { WorkerTaskError } from "../infra/worker-task-pool.js";
 import { normalizeAgentId, parseAgentSessionKey } from "../routing/session-key.js";
 import { NESTED_TOOL_ACTIVITY_CUSTOM_TYPE } from "../sessions/nested-tool-activity.js";
 import { parseCronRunScopeSuffix } from "../sessions/session-key-utils.js";
-import type { InternalSessionTranscriptUpdate } from "../sessions/transcript-events.js";
+import {
+  readSessionTranscriptRunId,
+  type InternalSessionTranscriptUpdate,
+} from "../sessions/transcript-events.js";
 import { createDeferredCore } from "../shared/deferred.js";
 import { requiresChannelMentionDisplayRead } from "./chat-display-projection.channel-mentions.js";
 import { isPendingAssistantError } from "./chat-display-projection.core.js";
 import { prepareForwardedMessageCronJobNameResolver } from "./chat-display-projection.cron.js";
 import { readPluginSteeringId } from "./chat-display-projection.history.js";
 import { projectChatDisplayMessage } from "./chat-display-projection.js";
+import { shouldSuppressRunNotification } from "./notification-run-facts.js";
 import type { GatewayBroadcastToConnIdsFn } from "./server-broadcast-types.js";
 import type {
   SessionEventSubscriberRegistry,
@@ -90,6 +94,7 @@ export function createTranscriptUpdateBroadcastHandler(params: {
         coalesced: boolean;
         projection: SessionRowProjection | undefined;
         update: InternalSessionTranscriptUpdate;
+        suppressNotification?: boolean;
       };
     }
   >();
@@ -165,9 +170,27 @@ export function createTranscriptUpdateBroadcastHandler(params: {
         agentId: pending.agentId,
         lifecycleRevision: pending.lifecycleRevision,
       };
+      tail.pending.suppressNotification = undefined;
       return tail.task;
     }
-    const pending = { identity, projection, update: queuedUpdate, coalesced: false };
+    // FORK: capture notification suppression synchronously before async queue wait
+    // so clearAgentRunContext() cannot race ahead of session.message projection.
+    const rawMsg = asOptionalRecord(queuedUpdate.message);
+    const ingressRunId =
+      normalizeOptionalString(queuedUpdate.runId) ?? readSessionTranscriptRunId(rawMsg);
+    const suppressNotification =
+      rawMsg?.role === "assistant" &&
+      shouldSuppressRunNotification(ingressRunId, {
+        message: rawMsg,
+        sessionKey,
+      });
+    const pending = {
+      identity,
+      projection,
+      update: queuedUpdate,
+      coalesced: false,
+      ...(suppressNotification ? { suppressNotification: true } : {}),
+    };
     const queueAgentId =
       agentScope?.[1] ??
       (legacyMarker
@@ -243,6 +266,7 @@ export function createTranscriptUpdateBroadcastHandler(params: {
           projection,
           markerCaptured,
           sessionKey ? undefined : joinQueue,
+          pending.suppressNotification,
         );
         return pending.coalesced ? false : published;
       } catch (error) {
@@ -345,6 +369,7 @@ async function handleTranscriptUpdateBroadcast(
   projection: SessionRowProjection | undefined,
   markerCaptured: ReturnType<SessionRowProjection["capture"]>,
   joinQueue?: (key: string) => Promise<void>,
+  suppressNotification?: boolean,
 ): Promise<false | void> {
   const legacyMarker = parseSqliteSessionFileMarker(update.sessionFile);
   const targetAgentId = normalizeOptionalString(update.target?.agentId);
@@ -588,6 +613,7 @@ async function handleTranscriptUpdateBroadcast(
               ...(typeof update.messageId === "string" ? { messageId: update.messageId } : {}),
               ...(messageSeq !== undefined ? { messageSeq } : {}),
               ...(update.runId ? { runId: update.runId } : {}),
+              ...(suppressNotification === true ? { suppressNotification: true } : {}),
               sessionSnapshot,
             };
       const projected =

@@ -550,6 +550,8 @@ export const ChatFinalEventSchema = closedObject({
   usage: Type.Optional(Type.Unknown()),
   stopReason: Type.Optional(Type.String()),
   yielded: Type.Optional(Type.Literal(true)),
+  // FORK: marks inter-session (sessions_send) final replies that should not trigger push/phone notifications.
+  suppressNotification: Type.Optional(Type.Boolean()),
 });
 
 export const ChatAbortedEventSchema = closedObject({

@@ -297,6 +297,8 @@ export type ReplyPayloadMetadata = {
   deliverDespiteSourceReplySuppression?: boolean;
   independentDeliveryIntentId?: string;
   sourceReplyFinal?: boolean;
+  // FORK: marks payloads constructed from explicit message(action="send") source replies
+  explicitMessageToolSourceReply?: true;
   sourceReplyTranscriptMirror?: {
     sessionKey: string;
     agentId?: string;

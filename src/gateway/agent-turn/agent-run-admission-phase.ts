@@ -339,6 +339,10 @@ export async function prepareAgentRunDispatch(
           ? { projectSessionMessages: false, projectSessionActive: false }
           : {}),
         replyOwnedByPeerSession,
+        ...(params.inputProvenance?.kind === "inter_session" &&
+        params.inputProvenance.sourceTool === "sessions_send"
+          ? { suppressNotification: true }
+          : {}),
         lifecycleGeneration: params.lifecycleGeneration,
       });
       admittedRunContext = getAgentRunContext(params.runId);

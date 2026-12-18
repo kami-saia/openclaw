@@ -44,6 +44,7 @@ export function projectSessionMessagePayload(params: {
   sessionKey: string;
   sessionSnapshot?: Record<string, unknown>;
   subagentCoordination?: SubagentCoordinationDisplayResolver;
+  suppressNotification?: boolean;
 }): {
   payload?: Record<string, unknown>;
   projectionState: SessionMessageProjectionState;
@@ -140,6 +141,7 @@ export function projectSessionMessagePayload(params: {
       ...(params.messageSeq !== undefined ? { messageSeq: params.messageSeq } : {}),
       ...params.sessionSnapshot,
       ...(params.runId ? { runId: params.runId } : {}),
+      ...(params.suppressNotification === true ? { suppressNotification: true as const } : {}),
     },
     projectionState,
   };

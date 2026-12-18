@@ -106,6 +106,10 @@ export async function prepareEmbeddedSessionState(params: {
       isControlUiVisible: !params.suppressVisibleSessionEffects && !privateConversationWork,
       ...(privateConversationWork ? { projectSessionMessages: false } : {}),
       projectSessionActive: !params.suppressVisibleSessionEffects && !privateConversationWork,
+      ...(params.opts.inputProvenance?.kind === "inter_session" &&
+      params.opts.inputProvenance.sourceTool === "sessions_send"
+        ? { suppressNotification: true }
+        : {}),
     });
   }
 

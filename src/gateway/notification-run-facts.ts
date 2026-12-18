@@ -1,5 +1,6 @@
+import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { GATEWAY_CLIENT_IDS } from "../../packages/gateway-protocol/src/client-info.js";
-import { getAgentRunContext } from "../infra/agent-run-registry.js";
+import { getAgentRunContext, listAgentRunsForSession } from "../infra/agent-run-registry.js";
 import { readReplyOperationAcceptedUserReply } from "../sessions/reply-operation-accepted-reply.js";
 import { findSessionControllerOperationByRunId } from "../sessions/session-controller.queries.js";
 import { isCronSessionKey } from "../sessions/session-key-utils.js";
@@ -35,6 +36,40 @@ export function captureIosCompletion(
   };
 }
 
+// FORK: explicit message(action=send) deliveries to the current UI carry openclawDeliveryMirror.kind === 'message-tool-source-reply'
+// on the raw transcript message before display projection strips it; those always notify normally.
+export function isExplicitMessageToolSourceReply(message: unknown): boolean {
+  const mirror = asOptionalRecord(asOptionalRecord(message)?.openclawDeliveryMirror);
+  return mirror?.kind === "message-tool-source-reply";
+}
+
+export function shouldSuppressRunNotification(
+  runId: string | undefined,
+  options?: { message?: unknown; sessionKey?: string },
+): boolean {
+  if (isExplicitMessageToolSourceReply(options?.message)) {
+    return false;
+  }
+  let effectiveRunId = runId;
+  if (!effectiveRunId && options?.sessionKey) {
+    const active = listAgentRunsForSession({ sessionKey: options.sessionKey, anySessionId: true });
+    if (active.length === 1) {
+      effectiveRunId = active[0]!.runId;
+    }
+  }
+  if (!effectiveRunId) {
+    return false;
+  }
+  const run = getAgentRunContext(effectiveRunId);
+  if (run?.suppressNotification !== true) {
+    return false;
+  }
+  if (readReplyOperationAcceptedUserReply(findSessionControllerOperationByRunId(effectiveRunId))) {
+    return false;
+  }
+  return true;
+}
+
 export function captureNotificationRunFacts(runId: string): NotificationRunFacts | undefined {
   const run = getAgentRunContext(runId);
   if (!run) {
@@ -54,6 +89,7 @@ export function captureNotificationRunFacts(runId: string): NotificationRunFacts
           },
         }
       : {}),
+    ...(shouldSuppressRunNotification(runId) ? { suppressNotification: true as const } : {}),
     ...(run.replyOrigin ? { replyOrigin: run.replyOrigin } : {}),
   };
 }

@@ -162,6 +162,7 @@ export function registerAgentRunContext(
     "projectSessionMessages",
     "projectNodePermissionNotices",
     "replyOwnedByPeerSession",
+    "suppressNotification",
   ] as const) {
     if (context[key] !== undefined) {
       existing[key] = context[key];
