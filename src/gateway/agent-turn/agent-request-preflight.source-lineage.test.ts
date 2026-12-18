@@ -12,8 +12,12 @@ import { createAgentTurnTestContext } from "./agent-run-dispatch.test-support.js
 import { createAgentTurnIo } from "./io.js";
 
 it.each([
+  // Non-dashboard spawned worker preserves entry-derived hidden subagent classification
   { kind: "child", location: "configured", expectedRole: "subagent" },
   { kind: "child", location: "alternate", expectedRole: "subagent" },
+  // FORK: visible nested dashboard child strips subagent sourceRole so sessions_send stays visible
+  { kind: "dashboard-child", location: "configured", expectedRole: undefined },
+  { kind: "dashboard-acp", location: "alternate", expectedRole: "subagent" },
   { kind: "peer", location: "alternate", expectedRole: undefined },
   { kind: "acp", location: "alternate", expectedRole: "subagent" },
 ])(
@@ -26,7 +30,12 @@ it.each([
       };
       await state.writeConfig(cfg);
       const parentKey = "agent:main:dashboard:requester";
-      const sourceKey = `agent:worker:${kind === "acp" ? "acp" : "dashboard"}:source`;
+      const sourceKey =
+        kind === "acp"
+          ? "agent:worker:acp:source"
+          : kind === "child"
+            ? "agent:worker:task:source"
+            : "agent:worker:dashboard:source";
       const sourceStorePath = resolveSessionStorePathCore(
         location === "configured" ? cfg.session?.store : undefined,
         { agentId: "worker", env: state.env },
@@ -37,12 +46,15 @@ it.each([
           sessionId: "source-session",
           lifecycleRevision: "source-incarnation",
           updatedAt: 1,
-          spawnDepth: kind === "child" ? 1 : 0,
+          spawnDepth:
+            kind === "child" || kind === "dashboard-child" || kind === "dashboard-acp" ? 1 : 0,
           parentSessionKey: parentKey,
-          ...(kind === "child" ? { spawnedBy: parentKey } : {}),
+          ...(kind === "child" || kind === "dashboard-child" || kind === "dashboard-acp"
+            ? { spawnedBy: parentKey }
+            : {}),
         },
       );
-      if (kind === "acp") {
+      if (kind === "acp" || kind === "dashboard-acp") {
         await upsertAcpSessionMeta({
           cfg: { ...cfg, session: { store: sourceStorePath } },
           agentId: "worker",

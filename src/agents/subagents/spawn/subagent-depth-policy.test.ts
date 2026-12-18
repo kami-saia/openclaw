@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { mergeSessionEntry, type SessionEntry } from "../../../config/sessions/types.js";
 import {
   getSubagentDepthFromEntryLookup,
+  isHiddenSubagentCoordinationSource,
   isSubagentSessionFromEntry,
 } from "./subagent-depth-policy.js";
 
@@ -50,4 +51,55 @@ it("retains creation intent across session rotation without stamping older entri
   expect(
     mergeSessionEntry(lineage, { createdIndependently: true }).createdIndependently,
   ).toBeUndefined();
+});
+
+it("keeps visible spawned dashboard subsessions visible while hiding :subagent:, non-dashboard, and background ACP workers", () => {
+  const dashParent = "agent:main:dashboard:parent-1";
+  // Visible nested dashboard subsession (with or without createdVia): stays visible (false)
+  expect(
+    isHiddenSubagentCoordinationSource("agent:main:dashboard:nested-1", {
+      spawnDepth: 1,
+      spawnedBy: dashParent,
+      parentSessionKey: dashParent,
+    }),
+  ).toBe(false);
+  // Hidden :subagent: worker: stays hidden (true)
+  expect(
+    isHiddenSubagentCoordinationSource("agent:main:subagent:worker-1", {
+      spawnDepth: 1,
+      spawnedBy: dashParent,
+    }),
+  ).toBe(true);
+  // Key-only :subagent: fast path: stays hidden (true)
+  expect(isHiddenSubagentCoordinationSource("agent:main:subagent:worker-1", undefined)).toBe(true);
+  // Non-dashboard spawned worker (entry-derived): stays hidden (true)
+  expect(
+    isHiddenSubagentCoordinationSource("agent:worker:task:worker-1", {
+      spawnDepth: 1,
+      spawnedBy: dashParent,
+    }),
+  ).toBe(true);
+  // Parent-owned background ACP dashboard worker: stays hidden (true)
+  expect(
+    isHiddenSubagentCoordinationSource(
+      "agent:worker:dashboard:acp-worker-1",
+      { spawnDepth: 1, spawnedBy: dashParent, parentSessionKey: dashParent },
+      {
+        backend: "acpx",
+        agent: "worker",
+        runtimeSessionName: "r1",
+        mode: "persistent",
+        state: "idle",
+        lastActivityAt: 1,
+      },
+    ),
+  ).toBe(true);
+  // Independent dashboard session: stays visible (false)
+  expect(
+    isHiddenSubagentCoordinationSource("agent:main:dashboard:nested-1", {
+      spawnDepth: 1,
+      spawnedBy: dashParent,
+      createdIndependently: true,
+    }),
+  ).toBe(false);
 });

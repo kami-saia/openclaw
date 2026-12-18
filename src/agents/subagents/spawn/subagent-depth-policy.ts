@@ -2,7 +2,7 @@ import { isParentOwnedBackgroundAcpSession } from "@openclaw/acp-core/session-in
 import { parseStrictNonNegativeInteger } from "@openclaw/normalization-core/number-coercion";
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import type { SessionEntry } from "../../../config/sessions/types.js";
-import { getSubagentDepth } from "../../../sessions/session-key-utils.js";
+import { getSubagentDepth, isDashboardSessionKey } from "../../../sessions/session-key-utils.js";
 
 type PersistedSessionDepthEntry = Pick<SessionEntry, "sessionId" | "spawnDepth" | "spawnedBy">;
 export type SessionDepthEntry = { [Key in keyof PersistedSessionDepthEntry]?: unknown };
@@ -71,4 +71,24 @@ export function isSubagentSessionFromEntry(
       : spawnDepth > 0) ||
     isParentOwnedBackgroundAcpSession(entry ? { ...entry, acp: acpMeta } : entry)
   );
+}
+
+// FORK: visible persistent dashboard subsessions (agent:<id>:dashboard:<uuid>, non-ACP)
+// are user-facing sessions, not hidden :subagent: workers — their sessions_send turns
+// stay visible in chat.history while hidden :subagent: and background ACP workers stay hidden.
+export function isHiddenSubagentCoordinationSource(
+  sessionKey: string,
+  entry: Parameters<typeof isSubagentSessionFromEntry>[1],
+  acpMeta?: unknown,
+): boolean {
+  if (!isSubagentSessionFromEntry(sessionKey, entry, acpMeta)) {
+    return false;
+  }
+  if (
+    isDashboardSessionKey(sessionKey) &&
+    !isParentOwnedBackgroundAcpSession(entry ? { ...entry, acp: acpMeta } : entry)
+  ) {
+    return false;
+  }
+  return true;
 }

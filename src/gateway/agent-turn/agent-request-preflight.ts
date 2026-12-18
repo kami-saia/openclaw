@@ -13,7 +13,7 @@ import {
   findSwarmCollectorSession,
 } from "../../agents/subagents/registry/subagent-registry-memory.js";
 import { visibleParentInputProvenance } from "../../agents/subagents/spawn/subagent-capabilities.js";
-import { isSubagentSessionFromEntry } from "../../agents/subagents/spawn/subagent-depth-policy.js";
+import { isHiddenSubagentCoordinationSource } from "../../agents/subagents/spawn/subagent-depth-policy.js";
 import { resolveSwarmConfig } from "../../agents/subagents/swarm/swarm-config.js";
 import { validateStructuredOutputSchema } from "../../agents/subagents/swarm/swarm-output-schema.js";
 import { getSwarmRunExecutionLane } from "../../agents/subagents/swarm/swarm-scheduler.js";
@@ -273,8 +273,9 @@ export async function prepareAgentRequestPreflight(params: {
       }
     }
     if (inputProvenance.sourceTool === "sessions_send") {
+      // FORK: visible nested dashboard subsessions stay visible unless background-ACP.
       let sourceIsSubagent = Boolean(
-        sourceTarget && isSubagentSessionFromEntry(sourceTarget.canonicalKey, sourceEntry),
+        sourceTarget && isHiddenSubagentCoordinationSource(sourceTarget.canonicalKey, sourceEntry),
       );
       if (
         !sourceIsSubagent &&
@@ -292,7 +293,7 @@ export async function prepareAgentRequestPreflight(params: {
           ],
           cfg,
         });
-        sourceIsSubagent = isSubagentSessionFromEntry(
+        sourceIsSubagent = isHiddenSubagentCoordinationSource(
           sourceTarget.canonicalKey,
           sourceEntry,
           sourceAcp,

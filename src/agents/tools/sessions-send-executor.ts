@@ -30,7 +30,10 @@ import { bindRequesterYieldCronAuthority } from "../cron-creator-authority-conte
 import { RESTART_RECOVERY_INTERRUPTION_NOTE } from "../restart-recovery-prompt.js";
 import { CollectorContinuationError } from "../subagents/collector-input-contract.js";
 import { visibleParentInputProvenance } from "../subagents/spawn/subagent-capabilities.js";
-import { isSubagentSessionFromEntry } from "../subagents/spawn/subagent-depth-policy.js";
+import {
+  isHiddenSubagentCoordinationSource,
+  isSubagentSessionFromEntry,
+} from "../subagents/spawn/subagent-depth-policy.js";
 import { ToolInputError } from "../tool-input-error.js";
 import { callAgentToolGatewayRequest } from "./in-process-gateway.js";
 import {
@@ -347,15 +350,23 @@ export async function executeSessionsSend(
   if (opts?.agentSessionId && requesterSessionEntry?.sessionId !== opts.agentSessionId) {
     return sendFailure("forbidden", "The sending session incarnation changed.");
   }
+  const requesterAcpMeta = await readAcpSessionMetaForEntryAsync({
+    sessionKey: requesterSession.canonicalKey,
+    agentId: requesterSession.agentId,
+    cfg,
+    entry: requesterSessionEntry,
+  });
   const requesterIsSubagent = isSubagentSessionFromEntry(
     requesterSession.canonicalKey,
     requesterSessionEntry,
-    await readAcpSessionMetaForEntryAsync({
-      sessionKey: requesterSession.canonicalKey,
-      agentId: requesterSession.agentId,
-      cfg,
-      entry: requesterSessionEntry,
-    }),
+    requesterAcpMeta,
+  );
+  // FORK: keep requesterIsSubagent for ownership/reply-context, but only hide
+  // sessions_send coordination from non-dashboard or background-ACP subagents.
+  const requesterIsHiddenCoordinationSource = isHiddenSubagentCoordinationSource(
+    requesterSession.canonicalKey,
+    requesterSessionEntry,
+    requesterAcpMeta,
   );
   const timeoutMs = finiteSecondsToTimerSafeMilliseconds(timeoutSeconds) ?? 0;
   const replyTimeoutMs = timeoutSeconds === 0 ? 30_000 : timeoutMs;
@@ -449,7 +460,7 @@ export async function executeSessionsSend(
         sourceChannel: opts?.agentChannel,
         sourceTool: "sessions_send",
         ...(description ? { sourceSummary: description } : {}),
-        ...(requesterIsSubagent ? { sourceRole: "subagent" as const } : {}),
+        ...(requesterIsHiddenCoordinationSource ? { sourceRole: "subagent" as const } : {}),
         ...visibleParentInputProvenance(requesterSessionKey, resolvedKey, targetSessionEntry),
       };
       let dispatchMessage = annotateInterSessionPromptText(message, inputProvenance);

@@ -33,9 +33,10 @@ import {
 } from "./session-history-state.js";
 import * as subagentSources from "./session-history-subagent-sources.js";
 import { readChatHistoryMessageId } from "./session-history-tail.js";
+import { createSessionActorTranscriptReader } from "./session-transcript-memory-reader.js";
 import { collectSessionTranscriptMessages } from "./session-transcript-source-pages.js";
 
-const childKey = "agent:main:dashboard:spawned-worker";
+const childKey = "agent:main:task:spawned-worker";
 const peerKey = "agent:main:dashboard:independent-peer";
 const childInput = (runId: string) => ({
   role: "user",
@@ -163,7 +164,7 @@ describe("subagent coordination history", () => {
   });
 
   it("hides cross-agent dashboard coordination through worker history pages and deltas", async () => {
-    const sourceChild = "agent:worker:dashboard:child";
+    const sourceChild = "agent:worker:task:child";
     const sourcePeer = "agent:worker:dashboard:peer";
     const forwarded = (runId: string, sourceSessionKey: string) => ({
       ...childInput(runId),
@@ -691,5 +692,109 @@ describe("subagent coordination history", () => {
         ]);
       },
     );
+  });
+
+  it("keeps visible nested dashboard subsession sessions_send turns visible across history, older pages, and deltas", async () => {
+    const nestedDashChild = "agent:main:dashboard:nested-specialist";
+    const peerDashSender = "agent:main:dashboard:other-specialist";
+    const sendMsg = (
+      runId: string,
+      sourceSessionKey: string,
+      extraProvenance: Record<string, unknown> = {},
+    ) => ({
+      role: "user",
+      content: `Message from ${sourceSessionKey}`,
+      idempotencyKey: `${runId}:user`,
+      provenance: {
+        kind: "inter_session",
+        sourceTool: "sessions_send",
+        sourceSessionKey,
+        ...extraProvenance,
+      },
+    });
+    const messages: Array<[string, Record<string, unknown>]> = [
+      ["nested-in", sendMsg("nested-run", nestedDashChild)],
+      ["nested-out", response("nested-run", "Reply to nested child")],
+      ["peer-in", sendMsg("peer-run", peerDashSender)],
+      ["peer-out", response("peer-run", "Reply to peer specialist")],
+      // Legacy row explicitly stamped with sourceRole: "subagent" stays hidden
+      ["legacy-in", sendMsg("legacy-run", nestedDashChild, { sourceRole: "subagent" })],
+      ["legacy-out", response("legacy-run", "Legacy hidden reply")],
+    ];
+    await withHistory(messages, async ({ scope, entry, readers, state }) => {
+      await replaceSessionEntry(
+        { ...scope, sessionKey: nestedDashChild },
+        {
+          sessionId: "nested-specialist",
+          updatedAt: 1,
+          spawnedBy: scope.sessionKey,
+          parentSessionKey: scope.sessionKey,
+          spawnDepth: 1,
+        },
+      );
+      await replaceSessionEntry(
+        { ...scope, sessionKey: peerDashSender },
+        {
+          sessionId: "other-specialist",
+          updatedAt: 1,
+          spawnedBy: "agent:main:dashboard:other-parent",
+          parentSessionKey: "agent:main:dashboard:other-parent",
+          spawnDepth: 1,
+        },
+      );
+      const page = await readChatHistoryPageKernel(
+        {
+          entry,
+          sessionId: scope.sessionId,
+          storePath: scope.storePath,
+          sessionAgentId: scope.agentId,
+          canonicalKey: scope.sessionKey,
+          max: 20,
+          maxHistoryBytes: 100_000,
+          effectiveMaxChars: 8000,
+          provider: undefined,
+          offset: 0,
+          messageId: undefined,
+        },
+        { readers },
+      );
+      const visibleIds = page.messages.map((m) => readChatHistoryMessageId(m));
+      expect(visibleIds).toEqual(["nested-in", "nested-out", "peer-in", "peer-out"]);
+      expect(visibleIds).not.toContain("legacy-in");
+      expect(visibleIds).not.toContain("legacy-out");
+      // Assistant-only older page (limit: 1 at nested-out) stays visible too
+      const olderPage = await readChatHistoryPageKernel(
+        {
+          entry,
+          sessionId: scope.sessionId,
+          storePath: scope.storePath,
+          sessionAgentId: scope.agentId,
+          canonicalKey: scope.sessionKey,
+          max: 1,
+          maxHistoryBytes: 100_000,
+          effectiveMaxChars: 8000,
+          provider: undefined,
+          offset: 4,
+          messageId: undefined,
+        },
+        { readers },
+      );
+      expect(olderPage.messages.map((m) => readChatHistoryMessageId(m))).toEqual(["nested-out"]);
+      // Exercise actor-backed prepareVisibility (4th classifier) against the exact same SQLite entries
+      const actorReader = createSessionActorTranscriptReader({
+        missing: false,
+        target: { env: state.env },
+        assertCurrent: () => {},
+        read: async () => [],
+      } as never);
+      await actorReader.prepareVisibility([
+        sendMsg("nested-run", nestedDashChild),
+        sendMsg("peer-run", peerDashSender),
+        childInput("hidden-run"),
+      ]);
+      expect(actorReader.subagentCoordination.isSubagentSession(nestedDashChild)).toBe(false);
+      expect(actorReader.subagentCoordination.isSubagentSession(peerDashSender)).toBe(false);
+      expect(actorReader.subagentCoordination.isSubagentSession(childKey)).toBe(true);
+    });
   });
 });
