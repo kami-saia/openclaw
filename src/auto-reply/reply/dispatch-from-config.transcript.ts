@@ -9,6 +9,7 @@ import { formatErrorMessage } from "../../infra/errors.js";
 import { registerReplyDispatcherSettledTask } from "../dispatch-dispatcher.js";
 import {
   getReplyPayloadMetadata,
+  isNonErrorStatusNoticePayload,
   setReplyPayloadMetadata,
   type ReplyPayload,
   type ReplyPayloadMetadata,
@@ -26,6 +27,7 @@ type TranscriptMirror = NonNullable<ReplyPayloadMetadata["sourceReplyTranscriptM
   commandId?: string;
   commandInputCommitted?: boolean;
   contextFreeCommand?: true;
+  statusNoticeOnly?: true;
 };
 
 function transcriptMirrorExpectations(mirror: TranscriptMirror) {
@@ -61,6 +63,7 @@ export async function mirrorDeliveredReplyToTranscript(params: {
         commandId: mirror.commandId,
         ...(mirror.commandInputCommitted ? { commandInputCommitted: true } : {}),
         ...(mirror.contextFreeCommand ? { contextFreeCommand: true } : {}),
+        ...(mirror.statusNoticeOnly ? { statusNoticeOnly: true as const } : {}),
         replyText: mirror.text,
         replyId: mirror.idempotencyKey ?? mirror.text,
       });
@@ -75,6 +78,7 @@ export async function mirrorDeliveredReplyToTranscript(params: {
       idempotencyKey: mirror.idempotencyKey,
       ...(mirror.deliveryMirror ? { deliveryMirror: mirror.deliveryMirror } : {}),
       ...(mirror.storePath ? { storePath: mirror.storePath } : {}),
+      ...(mirror.statusNoticeOnly ? { statusNoticeOnly: true as const } : {}),
       updateMode: "inline",
       config: params.cfg,
       beforeMessageWrite: runAgentHarnessBeforeMessageWriteHook,
@@ -100,6 +104,7 @@ export function transcriptMirrorForDeliveredPayload(
   return {
     ...metadata,
     ...(getReplyPayloadMetadata(payload)?.contextFreeCommand ? { contextFreeCommand: true } : {}),
+    ...(isNonErrorStatusNoticePayload(payload) ? { statusNoticeOnly: true as const } : {}),
     text: sendable.text,
     mediaUrls: sendable.mediaUrls.length > 0 ? sendable.mediaUrls : undefined,
   };

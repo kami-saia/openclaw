@@ -118,6 +118,7 @@ type CommandExchangeParams = Pick<
   | "assertCurrent"
   | "beforeMessageWrite"
   | "contextFreeCommand"
+  | "statusNoticeOnly"
 > & {
   commandText: string;
   replyText: string;

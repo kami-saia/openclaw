@@ -1,6 +1,10 @@
 import { expectDefined } from "@openclaw/normalization-core";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
-import { getReplyPayloadMetadata, type ReplyPayload } from "../../auto-reply/reply-payload.js";
+import {
+  getReplyPayloadMetadata,
+  isNonErrorStatusNoticePayload,
+  type ReplyPayload,
+} from "../../auto-reply/reply-payload.js";
 import { prepareCommandTranscriptReply } from "../../config/sessions/command-transcript.js";
 import { applyAssistantDeliveryDirectives } from "../../config/sessions/transcript-assistant-delivery.js";
 import {
@@ -324,6 +328,9 @@ export async function finalizeChatSendDispatchedReplies(
     if (!authorizeDelivery("transcript append")) {
       return undefined;
     }
+    // FORK: classify persisted row independently of canvas blocks that may arrive during append
+    const persistedStatusNoticeOnly =
+      finalPayloads.length > 0 && finalPayloads.every(isNonErrorStatusNoticePayload);
     if (shouldAppendAssistantTranscript) {
       const appended = await appendInjectedAssistantMessageToTranscript({
         sessionKey: transcriptSessionKey,
@@ -336,6 +343,7 @@ export async function finalizeChatSendDispatchedReplies(
         stopReason,
         ttsSupplement: ttsSupplementMarker,
         ...(contextFreeCommand ? { contextFreeCommand: true } : {}),
+        ...(persistedStatusNoticeOnly ? { statusNoticeOnly: true as const } : {}),
         config: cfg,
         onMessageCommitted: retainCommittedChatReplyMedia,
       });
@@ -391,8 +399,10 @@ export async function finalizeChatSendDispatchedReplies(
       return undefined;
     }
     const run = context.chatRunState.runs.get(clientRunId);
-    if (!suppressReplies && run?.bufferIsCurrent?.() !== false) {
-      message = appendChatCanvasBlocksToMessage(message, run?.canvasBlocks ?? []);
+    const attachedCanvasBlocks =
+      !suppressReplies && run?.bufferIsCurrent?.() !== false ? (run?.canvasBlocks ?? []) : [];
+    if (attachedCanvasBlocks.length > 0) {
+      message = appendChatCanvasBlocksToMessage(message, attachedCanvasBlocks);
     }
     if (hasVisibleAssistantFinalMessage(message)) {
       emitFirstAssistantServerTiming();
@@ -402,6 +412,8 @@ export async function finalizeChatSendDispatchedReplies(
       params.commandText,
       params.requesterConnId,
     );
+    const suppressStatusNoticeFinal =
+      persistedStatusNoticeOnly && attachedCanvasBlocks.length === 0 && params.state === "final";
     broadcastChatTerminal({
       terminalEntry: params.terminalEntry,
       context,
@@ -411,6 +423,7 @@ export async function finalizeChatSendDispatchedReplies(
       ...projection,
       state: params.state,
       stopReason: params.stopReason,
+      ...(suppressStatusNoticeFinal ? { suppressNotification: true } : {}),
     });
   } finally {
     release();

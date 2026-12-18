@@ -1021,4 +1021,42 @@ describe("appendAssistantMessageToSessionTranscript", () => {
     });
     emitSpy.mockRestore();
   });
+
+  it("merges __openclaw.statusNotice with contextFreeCommand on persisted transcript rows and live update events", async () => {
+    await writeTranscriptStore();
+    const emitSpy = vi.spyOn(transcriptEvents, "emitSessionTranscriptUpdate");
+    try {
+      const result = await appendAssistantMessageToSessionTranscript({
+        agentId: "main",
+        sessionKey,
+        storePath: fixture.storePath(),
+        text: "⚙️ Compacted: 42k -> 12k",
+        idempotencyKey: "cmd:compact-status-notice",
+        contextFreeCommand: true,
+        statusNoticeOnly: true,
+        updateMode: "inline",
+      });
+      assertOk(result);
+      const records = (await loadFixtureMessages()).filter((record) => {
+        const msg = record.message as { role?: string; idempotencyKey?: string } | undefined;
+        return msg?.role === "assistant" && msg.idempotencyKey === "cmd:compact-status-notice";
+      });
+      expect(records).toHaveLength(1);
+      const stored = records[0]?.message as Record<string, unknown>;
+      expect(stored.excludeFromContext).toBe(true);
+      expect(stored["__openclaw"]).toMatchObject({
+        contextFreeCommand: true,
+        statusNotice: true,
+      });
+      const emitted = emitSpy.mock.calls.at(-1)?.[0]?.message as
+        | Record<string, unknown>
+        | undefined;
+      expect(emitted?.["__openclaw"]).toMatchObject({
+        contextFreeCommand: true,
+        statusNotice: true,
+      });
+    } finally {
+      emitSpy.mockRestore();
+    }
+  });
 });

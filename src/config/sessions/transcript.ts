@@ -287,6 +287,8 @@ type SessionTranscriptAssistantAppendOptions = {
   onMessageCommitted?: SessionTranscriptTurnPersistOptions["onMessageCommitted"];
   prepareDisplayContent?: () => Promise<Array<Record<string, unknown>> | undefined>;
   contextFreeCommand?: true;
+  // FORK: stamps __openclaw.statusNotice = true while preserving all other __openclaw fields
+  statusNoticeOnly?: true;
   command?: { text: string; idempotencyKey: string };
 };
 
@@ -456,19 +458,21 @@ async function appendExactAssistantMessageWithSource(
   const explicitIdempotencyKey =
     params.idempotencyKey ??
     ((params.message as { idempotencyKey?: unknown }).idempotencyKey as string | undefined);
+  const existingOpenClaw = asOptionalRecord(
+    "__openclaw" in params.message ? params.message["__openclaw"] : undefined,
+  );
+  const mergedOpenClaw =
+    params.contextFreeCommand || params.statusNoticeOnly
+      ? {
+          ...existingOpenClaw,
+          ...(params.contextFreeCommand ? { contextFreeCommand: true } : {}),
+          ...(params.statusNoticeOnly ? { statusNotice: true } : {}),
+        }
+      : undefined;
   const message = {
     ...params.message,
-    ...(params.contextFreeCommand
-      ? {
-          excludeFromContext: true,
-          __openclaw: {
-            ...asOptionalRecord(
-              "__openclaw" in params.message ? params.message["__openclaw"] : undefined,
-            ),
-            contextFreeCommand: true,
-          },
-        }
-      : {}),
+    ...(params.contextFreeCommand ? { excludeFromContext: true } : {}),
+    ...(mergedOpenClaw ? { __openclaw: mergedOpenClaw } : {}),
     ...(explicitIdempotencyKey ? { idempotencyKey: explicitIdempotencyKey } : {}),
   } as Parameters<SessionManager["appendMessage"]>[0];
   const preparedUnkeyedMessage =

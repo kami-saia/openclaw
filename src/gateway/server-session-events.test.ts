@@ -705,4 +705,89 @@ describe("createTranscriptUpdateBroadcastHandler", () => {
       clearAgentRunContext(runId);
     }
   });
+
+  it("suppresses notifications for statusNotice rows, model-fallback mirrors, and compaction/reset markers without muting ordinary replies", async () => {
+    const { broadcastToConnIds, handler } = createHandler(true);
+    // 1. Assistant statusNotice row (even with contextFreeCommand and NO active runId)
+    const statusUpdate = directUpdate("m-status", "⚙️ Compacted: ok");
+    await handler({
+      ...statusUpdate,
+      message: {
+        ...(statusUpdate.message as Record<string, unknown>),
+        __openclaw: { statusNotice: true, contextFreeCommand: true },
+      },
+    });
+    // 2. Model-fallback switch & restored mirrors (no active run context)
+    const fallbackSwitch = directUpdate("m-fallback-switch", "Model switched from A to B.");
+    await handler({
+      ...fallbackSwitch,
+      runId: "run-ordinary-fallback",
+      message: {
+        ...(fallbackSwitch.message as Record<string, unknown>),
+        openclawDeliveryMirror: {
+          kind: "model-fallback",
+          phase: "speed",
+          runId: "run-ordinary-fallback",
+        },
+      },
+    });
+    const fallbackRestored = directUpdate(
+      "m-fallback-restored",
+      "Selected model A restored (was B).",
+    );
+    await handler({
+      ...fallbackRestored,
+      runId: "run-ordinary-fallback",
+      message: {
+        ...(fallbackRestored.message as Record<string, unknown>),
+        openclawDeliveryMirror: {
+          kind: "model-fallback",
+          phase: "restored",
+          runId: "run-ordinary-fallback",
+        },
+      },
+    });
+    // 3. Ordinary assistant answer on the same run must STILL notify
+    await handler({
+      ...directUpdate("m-ordinary-answer", "Actual reply after fallback"),
+      runId: "run-ordinary-fallback",
+    });
+    // 4. System compaction & reset transcript markers
+    const baseCompaction = directUpdate("m-sys-compaction", "Compaction");
+    await handler({
+      ...baseCompaction,
+      message: {
+        role: "system",
+        content: [{ type: "text", text: "Compaction" }],
+        timestamp: Date.now(),
+        __openclaw: { kind: "compaction", id: "m-sys-compaction" },
+      },
+    });
+    const baseReset = directUpdate("m-sys-reset", "Reset");
+    await handler({
+      ...baseReset,
+      message: {
+        role: "system",
+        content: [{ type: "text", text: "Reset" }],
+        timestamp: Date.now(),
+        __openclaw: { kind: "reset", id: "m-sys-reset" },
+      },
+    });
+
+    const payloads = broadcastToConnIds.mock.calls.map((c) => c[1] as Record<string, unknown>);
+    expect(payloads.find((p) => p.messageId === "m-status")?.suppressNotification).toBe(true);
+    expect(payloads.find((p) => p.messageId === "m-fallback-switch")?.suppressNotification).toBe(
+      true,
+    );
+    expect(payloads.find((p) => p.messageId === "m-fallback-restored")?.suppressNotification).toBe(
+      true,
+    );
+    expect(payloads.find((p) => p.messageId === "m-ordinary-answer")).not.toHaveProperty(
+      "suppressNotification",
+    );
+    expect(payloads.find((p) => p.messageId === "m-sys-compaction")?.suppressNotification).toBe(
+      true,
+    );
+    expect(payloads.find((p) => p.messageId === "m-sys-reset")?.suppressNotification).toBe(true);
+  });
 });

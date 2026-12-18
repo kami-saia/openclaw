@@ -4,6 +4,7 @@ import { getAgentRunContext, listAgentRunsForSession } from "../infra/agent-run-
 import { readReplyOperationAcceptedUserReply } from "../sessions/reply-operation-accepted-reply.js";
 import { findSessionControllerOperationByRunId } from "../sessions/session-controller.queries.js";
 import { isCronSessionKey } from "../sessions/session-key-utils.js";
+import { MODEL_FALLBACK_NOTICE_KIND } from "../shared/model-fallback-notice.js";
 import type { CompletionPushConsent } from "./node-registry.js";
 import type { GatewayClient } from "./server-methods/client-types.js";
 import type { NotificationRunFacts } from "./server-methods/shared-types.js";
@@ -43,12 +44,38 @@ export function isExplicitMessageToolSourceReply(message: unknown): boolean {
   return mirror?.kind === "message-tool-source-reply";
 }
 
+// FORK: ephemeral status notices (compaction/reset system markers, __openclaw.statusNotice rows,
+// and model-fallback transcript mirrors) silence notifications while remaining visible in history.
+export function isStatusNoticeOnlyMessage(message: unknown): boolean {
+  if (isExplicitMessageToolSourceReply(message)) {
+    return false;
+  }
+  const record = asOptionalRecord(message);
+  if (!record) {
+    return false;
+  }
+  const openclaw = asOptionalRecord(record["__openclaw"]);
+  if (record.role === "system") {
+    return openclaw?.kind === "compaction" || openclaw?.kind === "reset";
+  }
+  if (record.role !== "assistant") {
+    return false;
+  }
+  if (openclaw?.statusNotice === true) {
+    return true;
+  }
+  return asOptionalRecord(record.openclawDeliveryMirror)?.kind === MODEL_FALLBACK_NOTICE_KIND;
+}
+
 export function shouldSuppressRunNotification(
   runId: string | undefined,
   options?: { message?: unknown; sessionKey?: string },
 ): boolean {
   if (isExplicitMessageToolSourceReply(options?.message)) {
     return false;
+  }
+  if (isStatusNoticeOnlyMessage(options?.message)) {
+    return true;
   }
   let effectiveRunId = runId;
   if (!effectiveRunId && options?.sessionKey) {

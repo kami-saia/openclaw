@@ -540,6 +540,17 @@ export function isReplyPayloadStatusNotice(
   return Boolean(payload.isCompactionNotice || payload.isFallbackNotice || payload.isStatusNotice);
 }
 
+// FORK: non-error ephemeral status notices (compaction, fallback, status) silence notifications;
+// error notices (isError: true) still notify normally.
+export function isNonErrorStatusNoticePayload(
+  payload: Pick<
+    ReplyPayload,
+    "isCompactionNotice" | "isFallbackNotice" | "isStatusNotice" | "isError"
+  >,
+): boolean {
+  return payload.isError !== true && isReplyPayloadStatusNotice(payload);
+}
+
 export function isHostNoticePayload(payload: ReplyPayload): boolean {
   return (
     payload.isError === true ||

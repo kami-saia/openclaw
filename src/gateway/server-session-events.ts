@@ -27,7 +27,10 @@ import { isPendingAssistantError } from "./chat-display-projection.core.js";
 import { prepareForwardedMessageCronJobNameResolver } from "./chat-display-projection.cron.js";
 import { readPluginSteeringId } from "./chat-display-projection.history.js";
 import { projectChatDisplayMessage } from "./chat-display-projection.js";
-import { shouldSuppressRunNotification } from "./notification-run-facts.js";
+import {
+  isStatusNoticeOnlyMessage,
+  shouldSuppressRunNotification,
+} from "./notification-run-facts.js";
 import type { GatewayBroadcastToConnIdsFn } from "./server-broadcast-types.js";
 import type {
   SessionEventSubscriberRegistry,
@@ -179,11 +182,12 @@ export function createTranscriptUpdateBroadcastHandler(params: {
     const ingressRunId =
       normalizeOptionalString(queuedUpdate.runId) ?? readSessionTranscriptRunId(rawMsg);
     const suppressNotification =
-      rawMsg?.role === "assistant" &&
-      shouldSuppressRunNotification(ingressRunId, {
-        message: rawMsg,
-        sessionKey,
-      });
+      rawMsg?.role === "assistant"
+        ? shouldSuppressRunNotification(ingressRunId, {
+            message: rawMsg,
+            sessionKey,
+          })
+        : isStatusNoticeOnlyMessage(rawMsg);
     const pending = {
       identity,
       projection,

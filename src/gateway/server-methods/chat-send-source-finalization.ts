@@ -2,6 +2,7 @@ import {
   copyReplyPayloadMetadata,
   getReplyPayloadMetadata,
   isHostNoticePayload,
+  isNonErrorStatusNoticePayload,
   isQueueStatusNotice,
   isReplyPayloadStatusNotice,
 } from "../../auto-reply/reply-payload.js";
@@ -177,7 +178,11 @@ export function createChatSendLateReplyFinalizer(
             broadcastChatTerminal({
               ...broadcastParams,
               state: "final",
-              ...(publishOpts?.explicitSourceReply ? { suppressNotification: false } : {}),
+              ...(publishOpts?.explicitSourceReply
+                ? { suppressNotification: false }
+                : publishOpts?.statusNoticeOnly && canvas.length === 0
+                  ? { suppressNotification: true }
+                  : {}),
               message: appendChatCanvasBlocksToMessage(
                 message ??
                   (canvas.length
@@ -278,7 +283,7 @@ async function finalizeChatSendAgentReplyPayloads(
       message: Record<string, unknown> | undefined,
       deliveryAuthorized: () => boolean,
       releaseAuthority: () => void,
-      options?: { explicitSourceReply?: boolean },
+      options?: { explicitSourceReply?: boolean; statusNoticeOnly?: boolean },
     ) => boolean;
     isCurrent?: () => boolean;
     settleCommittedMedia?: BoundCommittedMediaSettlement;
@@ -505,13 +510,15 @@ async function finalizeChatSendAgentReplyPayloads(
         }
       }
     }
+    let synthesizedMediaFailureNotice = false;
     const sourceReplyContent = sourceReplyContentStates.flatMap((state) => {
       if (state.hasManagedOutgoingContent && !state.backedManagedOutgoingContent) {
-        return (
-          stripManagedOutgoingAssistantContentBlocks(state.broadcastContent) ?? [
-            { type: "text", text: "Media reply could not be displayed." },
-          ]
-        );
+        const stripped = stripManagedOutgoingAssistantContentBlocks(state.broadcastContent);
+        if (!stripped) {
+          synthesizedMediaFailureNotice = true;
+          return [{ type: "text", text: "Media reply could not be displayed." }];
+        }
+        return stripped;
       }
       return state.broadcastContent;
     });
@@ -528,6 +535,17 @@ async function finalizeChatSendAgentReplyPayloads(
         metadata?.explicitMessageToolSourceReply === true && metadata.sourceReplyFinal !== false
       );
     });
+    // FORK: silence chat final when all published payloads are non-error status notices
+    // (excluding explicit sends and synthesized media-failure replacements).
+    const publishedPayloads = agentRunReplyPayloads.filter((_, replyIndex) => {
+      const state = sourceReplyContentStates[replyIndex];
+      return Boolean(state && state.broadcastContent.length > 0);
+    });
+    const hasOnlyPublishedStatusNotices =
+      !synthesizedMediaFailureNotice &&
+      !hasPublishedExplicitSourceReply &&
+      publishedPayloads.length > 0 &&
+      publishedPayloads.every(isNonErrorStatusNoticePayload);
     const sourceReplyText = extractAssistantDisplayText(sourceReplyContent);
     const message = sourceReplyContent.length
       ? {
@@ -549,6 +567,7 @@ async function finalizeChatSendAgentReplyPayloads(
       if (params.publishMessage) {
         authorityTransferred = params.publishMessage(message, deliveryAuthorized, release, {
           explicitSourceReply: hasPublishedExplicitSourceReply,
+          statusNoticeOnly: hasOnlyPublishedStatusNotices,
         });
       } else if (message) {
         broadcastChatFinal({
@@ -558,7 +577,11 @@ async function finalizeChatSendAgentReplyPayloads(
           sessionKey,
           agentId,
           message,
-          ...(hasPublishedExplicitSourceReply ? { suppressNotification: false } : {}),
+          ...(hasPublishedExplicitSourceReply
+            ? { suppressNotification: false }
+            : hasOnlyPublishedStatusNotices
+              ? { suppressNotification: true }
+              : {}),
         });
       }
     }

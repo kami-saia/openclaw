@@ -73,6 +73,8 @@ export async function appendInjectedAssistantMessageToTranscript(params: {
   };
   ttsSupplement?: GatewayInjectedTtsSupplementMarker;
   contextFreeCommand?: true;
+  // FORK: marks persisted assistant row as an ephemeral status notice for quiet notifications
+  statusNoticeOnly?: true;
   humanMentions?: readonly HumanMention[];
   notificationHash?: string;
   literal?: true;
@@ -106,6 +108,7 @@ export async function appendInjectedAssistantMessageToTranscript(params: {
   const openclawMeta = {
     ...(params.notificationHash ? { notificationHash: params.notificationHash } : {}),
     ...(params.contextFreeCommand === true ? { contextFreeCommand: true } : {}),
+    ...(params.statusNoticeOnly === true ? { statusNotice: true } : {}),
     ...(params.humanMentions?.length
       ? { humanMentions: params.humanMentions.map((mention) => ({ ...mention })) }
       : {}),
