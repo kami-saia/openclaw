@@ -18,6 +18,7 @@ import {
 import { resolveAgentModelPrimaryValue } from "openclaw/plugin-sdk/provider-onboard";
 import { resolveRequiredConfiguredSecretRefInputString } from "openclaw/plugin-sdk/secret-input-runtime";
 import { resolveFirstGithubToken } from "./auth.js";
+import { buildGithubCopilotDecisionProvider } from "./decision-provider.js";
 import {
   normalizeGithubCopilotDomain,
   PUBLIC_GITHUB_COPILOT_DOMAIN,
@@ -25,6 +26,7 @@ import {
 } from "./domain.js";
 import { createGithubCopilotDynamicModelHooks } from "./dynamic-models.js";
 import { githubCopilotMemoryEmbeddingProviderAdapter } from "./embeddings.js";
+import { buildGithubCopilotImageGenerationProvider } from "./image-generation-provider.js";
 import { DEFAULT_COPILOT_MODEL } from "./model-metadata.js";
 import { PROVIDER_ID } from "./models.js";
 import {
@@ -444,6 +446,8 @@ export default definePluginEntry({
       };
     }
 
+    api.registerDecisionProvider(buildGithubCopilotDecisionProvider());
+    api.registerImageGenerationProvider(buildGithubCopilotImageGenerationProvider());
     api.registerEmbeddingProvider(githubCopilotMemoryEmbeddingProviderAdapter);
 
     api.registerProvider({

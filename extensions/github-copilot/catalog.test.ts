@@ -1,5 +1,6 @@
 import { buildManifestModelProviderConfig } from "openclaw/plugin-sdk/provider-catalog-shared";
 import { describe, expect, it } from "vitest";
+import { GITHUB_COPILOT_CHAT_MANIFEST_CATALOG } from "./model-metadata.js";
 import manifest from "./openclaw.plugin.json" with { type: "json" };
 
 describe("GitHub Copilot bundled model catalog", () => {
@@ -9,8 +10,9 @@ describe("GitHub Copilot bundled model catalog", () => {
   ])("includes %s in the bundled provider catalog", (id, name) => {
     const { models } = buildManifestModelProviderConfig({
       providerId: "github-copilot",
-      catalog: manifest.modelCatalog.providers["github-copilot"],
+      catalog: GITHUB_COPILOT_CHAT_MANIFEST_CATALOG,
     });
+    expect(models.find((model) => model.id === "microsoft-decision-1-1")).toBeUndefined();
 
     expect(models.find((model) => model.id === id)).toMatchObject({
       id,
@@ -19,6 +21,22 @@ describe("GitHub Copilot bundled model catalog", () => {
       reasoning: true,
       input: ["text", "image"],
       compat: { codeMode: "capable" },
+    });
+  });
+
+  it("declares microsoft-decision-1-1 as a decision-only System One model and exports provider contracts", () => {
+    const rawModels = manifest.modelCatalog.providers["github-copilot"].models;
+    const decision = rawModels.find((model) => model.id === "microsoft-decision-1-1");
+    expect(decision).toMatchObject({
+      id: "microsoft-decision-1-1",
+      inference: {
+        chat: false,
+        decision: { protocol: "typesafe-systemone", input: ["text"] },
+      },
+    });
+    expect(manifest.contracts).toMatchObject({
+      decisionProviders: ["github-copilot"],
+      imageGenerationProviders: ["github-copilot"],
     });
   });
 });

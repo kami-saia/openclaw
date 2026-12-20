@@ -14,9 +14,19 @@ const COPILOT_CHAT_COMPLETIONS_COMPAT: ModelDefinitionConfig["compat"] = {
   maxTokensField: "max_tokens",
 };
 const manifestCatalog = manifest.modelCatalog.providers["github-copilot"];
+// FORK: exclude decision-only rows (inference.chat === false) from chat static catalog projection
+export const GITHUB_COPILOT_CHAT_MANIFEST_CATALOG = {
+  ...manifestCatalog,
+  models: manifestCatalog.models.filter(
+    (model) =>
+      !(
+        "inference" in model && (model.inference as { chat?: boolean } | undefined)?.chat === false
+      ),
+  ),
+};
 const manifestModels = buildManifestModelProviderConfig({
   providerId: "github-copilot",
-  catalog: manifestCatalog,
+  catalog: GITHUB_COPILOT_CHAT_MANIFEST_CATALOG,
 }).models;
 
 const STATIC_MODEL_OVERRIDES = new Map<string, Partial<ModelDefinitionConfig>>([
