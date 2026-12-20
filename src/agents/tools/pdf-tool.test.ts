@@ -7,6 +7,7 @@ import type { OpenClawConfig } from "../../config/config.js";
 import { WorkerTaskError } from "../../infra/worker-task-pool.js";
 import * as pdfExtract from "../../media/pdf-extract.js";
 import * as webMedia from "../../media/web-media.js";
+import * as providerRuntime from "../../plugins/provider-runtime.js";
 import { AsyncWorkScope } from "../../shared/async-work-scope.js";
 import { createDeferredCore } from "../../shared/deferred.js";
 import { withEnvAsync } from "../../test-utils/env.js";
@@ -625,3 +626,114 @@ it.each(["runtime acquisition", "model resolution"])(
     }
   },
 );
+
+it("routes Copilot /responses PDFs natively with canonicalized runtime headers and falls back to extraction for Neon, password, and pages", async () => {
+  // 1. Copilot /responses model with lowercase copilot-integration-id -> canonicalized to single header
+  await stubPdfToolInfra({ provider: "github-copilot" });
+  vi.spyOn(modelResolution, "resolveModelAsync").mockResolvedValue({
+    model: {
+      id: "gpt-6.3-astra",
+      name: "GPT-6.3 Astra",
+      provider: "github-copilot",
+      api: "openai-responses",
+      baseUrl: "https://api.enterprise.githubcopilot.com",
+      headers: { "copilot-integration-id": "legacy-lower", "X-Keep": "1" },
+      reasoning: true,
+      input: ["text", "image"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 1050000,
+      maxTokens: 128000,
+    },
+    authStorage: { setRuntimeApiKey: vi.fn() } as never,
+    modelRegistry: createPdfModelRegistry() as never,
+    logicalRef: { provider: "github-copilot", model: "gpt-6.3-astra" },
+  } as never);
+  vi.spyOn(providerRuntime, "wrapProviderSimpleCompletionStreamFn").mockImplementation((({
+    context: wrapCtx,
+  }: {
+    context: {
+      streamFn: (m: unknown, c: unknown, o?: { headers?: Record<string, string> }) => unknown;
+    };
+  }) => {
+    return (m: unknown, c: unknown, o?: { headers?: Record<string, string> }) => {
+      const cleaned = Object.fromEntries(
+        Object.entries(o?.headers ?? {}).filter(
+          ([k]) => k.toLowerCase() !== "copilot-integration-id",
+        ),
+      );
+      return wrapCtx.streamFn(m, c, {
+        ...o,
+        headers: {
+          ...cleaned,
+          "Copilot-Integration-Id": "copilot-developer-cli",
+          "Editor-Version": "vscode/1.107.0",
+        },
+      });
+    };
+  }) as never);
+  const responsesSpy = vi
+    .spyOn(pdfNative, "openaiResponsesAnalyzePdf")
+    .mockResolvedValue("NATIVE_ASTRA_OK");
+  const anthropicSpy = vi
+    .spyOn(pdfNative, "copilotAnthropicAnalyzePdf")
+    .mockResolvedValue("NATIVE_CLAUDE_OK");
+  const res = await tool({ config: pdfConfig("github-copilot/gpt-6.3-astra") }).execute("t1", {
+    prompt: "read pdf",
+    pdf: "/tmp/a.pdf",
+  });
+  expect(responsesSpy).toHaveBeenCalledTimes(1);
+  const sentHeaders = responsesSpy.mock.calls[0]?.[0]?.requestConfig?.headers ?? {};
+  const idKeys = Object.keys(sentHeaders).filter(
+    (k) => k.toLowerCase() === "copilot-integration-id",
+  );
+  expect(idKeys).toEqual(["Copilot-Integration-Id"]);
+  expect(sentHeaders["Copilot-Integration-Id"]).toBe("copilot-developer-cli");
+  expect(sentHeaders["X-Keep"]).toBe("1");
+  expect(res.details).toMatchObject({ native: true });
+
+  // 2. password & pages on Copilot /responses fall back to extraction with zero native POST
+  responsesSpy.mockClear();
+  vi.spyOn(pdfExtract, "extractPdfContent").mockResolvedValue({
+    text: "extracted text",
+    images: [],
+  });
+  completeMock.mockResolvedValue(summary("EXTRACTED_OK"));
+  await tool({ config: pdfConfig("github-copilot/gpt-6.3-astra") }).execute("t2", {
+    prompt: "read encrypted",
+    pdf: "/tmp/a.pdf",
+    password: "secret",
+  });
+  await tool({ config: pdfConfig("github-copilot/gpt-6.3-astra") }).execute("t3", {
+    prompt: "read page 1",
+    pdf: "/tmp/a.pdf",
+    pages: "1",
+  });
+  expect(responsesSpy).not.toHaveBeenCalled();
+  expect(anthropicSpy).not.toHaveBeenCalled();
+
+  // 3. Copilot /chat/completions (gemini-4-neon) falls back to extraction with zero native POST
+  vi.spyOn(modelResolution, "resolveModelAsync").mockResolvedValue({
+    model: {
+      id: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      provider: "github-copilot",
+      api: "openai-completions",
+      baseUrl: "https://api.enterprise.githubcopilot.com",
+      reasoning: true,
+      input: ["text", "image"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 256000,
+      maxTokens: 65536,
+    },
+    authStorage: { setRuntimeApiKey: vi.fn() } as never,
+    modelRegistry: createPdfModelRegistry() as never,
+    logicalRef: { provider: "github-copilot", model: "gemini-4-neon" },
+  } as never);
+  await tool({ config: pdfConfig("github-copilot/gemini-4-neon") }).execute("t4", {
+    prompt: "read neon",
+    pdf: "/tmp/a.pdf",
+  });
+  expect(responsesSpy).not.toHaveBeenCalled();
+  expect(anthropicSpy).not.toHaveBeenCalled();
+  expect(completeMock).toHaveBeenCalledTimes(3);
+});

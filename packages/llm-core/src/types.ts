@@ -533,6 +533,7 @@ export interface OpenAIResponsesCompat {
   supportsInstructions?: boolean;
   cachesInstructions?: boolean;
   supportsResponsesContinuation?: boolean;
+  supportsResponsesWebSocket?: boolean;
 }
 
 export interface AnthropicMessagesCompat {

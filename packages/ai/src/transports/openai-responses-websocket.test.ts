@@ -71,6 +71,7 @@ import {
   getAiTransportHost,
   runWithAiTransportHost,
 } from "../host.js";
+import { resolveNativeOpenAIResponsesWebSocketMode } from "./openai-responses-websocket-options.js";
 import { createOpenAIResponsesWebSocketStream } from "./openai-responses-websocket.js";
 
 const initialHost = getAiTransportHost();
@@ -339,5 +340,98 @@ describe("native OpenAI Responses WebSocket transport", () => {
       cleanupSessionResources(undefined, host);
       callers.disable();
     }
+  });
+
+  it("admits GitHub Copilot ws:/responses models on trusted origins and reuses one socket with previous_response_id continuation", async () => {
+    const copilotModel = {
+      id: "gpt-6.3-astra",
+      name: "GPT-6.3 Astra",
+      provider: "github-copilot",
+      api: "openai-responses" as const,
+      baseUrl: "https://api.enterprise.githubcopilot.com",
+      reasoning: true,
+      input: ["text", "image"] as const,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 1050000,
+      maxTokens: 128000,
+      compat: { supportsResponsesWebSocket: true },
+    };
+    expect(resolveNativeOpenAIResponsesWebSocketMode(copilotModel as never, "auto")).toBe("auto");
+    expect(resolveNativeOpenAIResponsesWebSocketMode(copilotModel as never, "sse")).toBeUndefined();
+    expect(
+      resolveNativeOpenAIResponsesWebSocketMode(
+        { ...copilotModel, compat: undefined } as never,
+        "auto",
+      ),
+    ).toBeUndefined();
+    expect(
+      resolveNativeOpenAIResponsesWebSocketMode(
+        { ...copilotModel, baseUrl: "https://evil.example" } as never,
+        "auto",
+      ),
+    ).toBeUndefined();
+    expect(
+      resolveNativeOpenAIResponsesWebSocketMode(
+        { ...copilotModel, baseUrl: "https://copilot-api.acme.ghe.com" } as never,
+        "auto",
+      ),
+    ).toBeUndefined();
+    expect(
+      resolveNativeOpenAIResponsesWebSocketMode(
+        { ...copilotModel, baseUrl: "https://api.enterprise.githubcopilot.com/v1" } as never,
+        "auto",
+      ),
+    ).toBeUndefined();
+
+    const copilotClient = {
+      apiKey: "capi-ws-token",
+      baseURL: "https://api.enterprise.githubcopilot.com",
+      withOptions: () => copilotClient,
+    } as never;
+    websocketState.responseBatches.push(
+      [completion("resp_copilot_1", [assistantOutput])],
+      [completion("resp_copilot_2")],
+    );
+    const state = claimConversationProviderState("copilot-ws-session");
+    const first = createOpenAIResponsesWebSocketStream({
+      client: copilotClient,
+      model: copilotModel,
+      mode: "auto",
+      providerState: state,
+      request: { model: "gpt-6.3-astra", input: [firstUser] },
+    });
+    expect(first.reusedConnection).toBe(false);
+    await consumeResponse(first);
+
+    const second = createOpenAIResponsesWebSocketStream({
+      client: copilotClient,
+      model: copilotModel,
+      mode: "auto",
+      providerState: state,
+      request: {
+        model: "gpt-6.3-astra",
+        input: [firstUser, assistantOutput, { role: "user", content: "turn 2" }],
+      },
+    });
+    expect(second.reusedConnection).toBe(true);
+    expect(second.continuationStatus).toBe("continued");
+    expect(second.request.previous_response_id).toBeTruthy();
+    expect(websocketState.instances).toHaveLength(1);
+    await consumeResponse(second);
+
+    // Effective SDK origin mismatch against admitted model origin must be rejected
+    const mismatchedClient = {
+      apiKey: "capi-ws-token",
+      baseURL: "https://api.individual.githubcopilot.com",
+      withOptions: () => mismatchedClient,
+    } as never;
+    expect(() =>
+      createOpenAIResponsesWebSocketStream({
+        client: mismatchedClient,
+        model: copilotModel,
+        mode: "auto",
+        request: { model: "gpt-6.3-astra", input: [] },
+      }),
+    ).toThrow(/official API endpoint/);
   });
 });

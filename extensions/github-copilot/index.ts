@@ -506,6 +506,13 @@ export default definePluginEntry({
       loginOAuth: loginGithubCopilotOAuth,
       refreshOAuth: async (credential) => refreshGithubCopilotOAuth(credential),
       buildAuthDoctorHint: buildGithubCopilotAuthDoctorHint,
+      // FORK: default Responses transport to auto so advertised ws:/responses models reuse sockets with SSE fallback
+      prepareExtraParams: ({ extraParams }) => {
+        const transport = extraParams?.transport;
+        return ["auto", "sse", "websocket", "websocket-cached"].some((c) => c === transport)
+          ? extraParams
+          : { ...extraParams, transport: "auto" };
+      },
       wrapStreamFn: wrapCopilotProviderStream,
       wrapSimpleCompletionStreamFn: wrapCopilotSimpleCompletionStream,
       buildReplayPolicy: buildGithubCopilotReplayPolicy,

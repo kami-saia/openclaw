@@ -1,7 +1,7 @@
 import { getAiTransportHost } from "../host.js";
 import type { Model } from "../types.js";
 import type { OpenAIResponsesOptions } from "./openai-responses-contracts.js";
-import { supportsNativeOpenAIResponsesEndpoint } from "./openai-responses-endpoint.js";
+import { supportsResponsesWebSocketEndpoint } from "./openai-responses-endpoint.js";
 
 export type OpenAIResponsesWebSocketMode = "websocket" | "websocket-cached" | "auto";
 
@@ -15,7 +15,7 @@ export function resolveNativeOpenAIResponsesWebSocketMode(
   if (getAiTransportHost().requiresManagedTransport(model, "fetch")) {
     return undefined;
   }
-  return supportsNativeOpenAIResponsesEndpoint(model) ? transport : undefined;
+  return supportsResponsesWebSocketEndpoint(model) ? transport : undefined;
 }
 
 export function combineWebSocketTimeoutSignal(

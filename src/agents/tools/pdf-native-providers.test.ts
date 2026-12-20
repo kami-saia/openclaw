@@ -326,3 +326,106 @@ it.each([
 it.each([analyzeAnthropic, analyzeGemini])("%s requires apiKey", async (analyze) => {
   await expect(analyze({ apiKey: "" })).rejects.toThrow("apiKey required");
 });
+
+it("copilotAnthropicAnalyzePdf posts multi-document /v1/messages with Bearer, Copilot identity headers, and max_tokens", async () => {
+  const fetchMock = mockFetchResponse(
+    Response.json({ content: [{ type: "text", text: "COPILOT_CLAUDE_OK" }] }),
+  );
+  const text = await pdfNativeProviders.copilotAnthropicAnalyzePdf({
+    apiKey: "capi-bearer",
+    modelId: "claude-opus-5.5",
+    prompt: "Read both PDFs",
+    pdfs: [{ base64: "QUFB" }, { base64: "QkJC" }],
+    maxTokens: 2048,
+    baseUrl: "https://api.enterprise.githubcopilot.com",
+    requestConfig: {
+      headers: {
+        "Copilot-Integration-Id": "copilot-developer-cli",
+        "Editor-Version": "vscode/1.107.0",
+      },
+    },
+  });
+  expect(text).toBe("COPILOT_CLAUDE_OK");
+  const [url, init] = fetchMock.mock.calls[0]!;
+  const urlStr = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+  expect(urlStr).toBe("https://api.enterprise.githubcopilot.com/v1/messages");
+  const headers = new Headers(init?.headers);
+  expect(headers.get("authorization")).toBe("Bearer capi-bearer");
+  expect(headers.get("anthropic-version")).toBe("2023-06-01");
+  expect(headers.get("copilot-integration-id")).toBe("copilot-developer-cli");
+  const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
+  expect(body.max_tokens).toBe(2048);
+  expect(body.messages[0].content).toHaveLength(3);
+  expect(body.messages[0].content[0].type).toBe("document");
+  expect(body.messages[0].content[1].type).toBe("document");
+});
+
+it("openaiResponsesAnalyzePdf posts /responses input_file blocks, ignores reasoning items, and rejects refusal/incomplete/error", async () => {
+  const fetchMock = mockFetchResponse(
+    Response.json({
+      status: "completed",
+      output: [
+        { type: "reasoning", content: [{ type: "summary_text", text: "internal thought" }] },
+        { type: "message", content: [{ type: "output_text", text: "COPILOT_RESPONSES_OK" }] },
+      ],
+    }),
+  );
+  const text = await pdfNativeProviders.openaiResponsesAnalyzePdf({
+    apiKey: "capi-bearer",
+    modelId: "gpt-6.3-astra",
+    prompt: "Summarize",
+    pdfs: [{ base64: "QUFB" }, { base64: "QkJC" }],
+    maxTokens: 1024,
+    baseUrl: "https://api.enterprise.githubcopilot.com",
+    requestConfig: { headers: { "Copilot-Integration-Id": "copilot-developer-cli" } },
+  });
+  expect(text).toBe("COPILOT_RESPONSES_OK");
+  const [url, init] = fetchMock.mock.calls[0]!;
+  const urlStr = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+  expect(urlStr).toBe("https://api.enterprise.githubcopilot.com/responses");
+  const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
+  expect(body.max_output_tokens).toBe(1024);
+  expect(body.input[0].content[0]).toMatchObject({
+    type: "input_file",
+    filename: "document-1.pdf",
+  });
+  expect(body.input[0].content[1]).toMatchObject({
+    type: "input_file",
+    filename: "document-2.pdf",
+  });
+
+  mockFetchResponse(
+    Response.json({
+      status: "completed",
+      output: [{ type: "message", content: [{ type: "refusal", refusal: "no" }] }],
+    }),
+  );
+  await expect(
+    pdfNativeProviders.openaiResponsesAnalyzePdf({
+      apiKey: "k",
+      modelId: "gpt-6.3-astra",
+      prompt: "x",
+      pdfs: [{ base64: "AA==" }],
+    }),
+  ).rejects.toThrow(/refused/i);
+
+  mockFetchResponse(Response.json({ status: "incomplete", output: [] }));
+  await expect(
+    pdfNativeProviders.openaiResponsesAnalyzePdf({
+      apiKey: "k",
+      modelId: "gpt-6.3-astra",
+      prompt: "x",
+      pdfs: [{ base64: "AA==" }],
+    }),
+  ).rejects.toThrow(/incomplete/i);
+
+  mockFetchResponse(Response.json({ error: { message: "boom" }, output: [] }));
+  await expect(
+    pdfNativeProviders.openaiResponsesAnalyzePdf({
+      apiKey: "k",
+      modelId: "gpt-6.3-astra",
+      prompt: "x",
+      pdfs: [{ base64: "AA==" }],
+    }),
+  ).rejects.toThrow(/error response/i);
+});

@@ -473,6 +473,39 @@ describe("fetchCopilotModelCatalog", () => {
     }
   });
 
+  it("sets compat.supportsResponsesWebSocket only when ws:/responses is advertised on openai-responses models", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "gpt-6.3-astra",
+              vendor: "OpenAI",
+              supported_endpoints: ["/responses", "ws:/responses"],
+              capabilities: { type: "chat", supports: { streaming: true, tool_calls: true } },
+            },
+            {
+              id: "grok-4.7",
+              vendor: "xAI",
+              supported_endpoints: ["/responses"],
+              capabilities: {
+                type: "chat",
+                supports: { streaming: true, tool_calls: true, reasoning_effort: ["low", "high"] },
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const models = await fetchCatalogWithFetch(fetchImpl);
+    expect(models.find((m) => m.id === "gpt-6.3-astra")?.compat?.supportsResponsesWebSocket).toBe(
+      true,
+    );
+    expect(
+      models.find((m) => m.id === "grok-4.7")?.compat?.supportsResponsesWebSocket,
+    ).toBeUndefined();
+  });
   it.each(["copilotApiToken", "baseUrl"] as const)("rejects empty %s", async (field) => {
     const fetchImpl = vi.fn<typeof fetch>();
     await expect(fetchCatalogWithFetch(fetchImpl, { [field]: "" })).rejects.toThrow(

@@ -174,33 +174,52 @@ export async function anthropicAnalyzePdf(
     defaultBaseUrl: resolveAnthropicMessagesUrl(undefined).replace(/\/messages$/u, ""),
     resolveUrl: resolveAnthropicMessagesUrl,
     headers: requestHeaders,
-    body: {
-      model: params.modelId,
-      max_tokens: params.maxTokens ?? 4096,
+    body: buildAnthropicPdfBody({
+      modelId: params.modelId,
+      maxTokens: params.maxTokens,
+      pdfs: params.pdfs,
+      prompt: params.prompt,
       system: buildAnthropicSystemBlocks(undefined, usesOAuthApiKey, undefined, identity?.version),
-      messages: [
-        {
-          role: "user",
-          content: [
-            ...params.pdfs.map((pdf) => ({
-              type: "document",
-              source: { type: "base64", media_type: "application/pdf", data: pdf.base64 },
-            })),
-            { type: "text", text: params.prompt },
-          ],
-        },
-      ],
-    },
+    }),
     request: request ? { ...request, headers: requestHeaders } : undefined,
     defaultAuthHeader: usesOAuthApiKey ? "authorization" : "x-api-key",
     signal: params.signal,
   });
 
+  return parseAnthropicPdfResponse(json, "Anthropic");
+}
+
+function buildAnthropicPdfBody(params: {
+  modelId: string;
+  maxTokens?: number;
+  pdfs: Array<{ base64: string }>;
+  prompt: string;
+  system?: unknown;
+}): Record<string, unknown> {
+  return {
+    model: params.modelId,
+    max_tokens: params.maxTokens ?? 4096,
+    ...(params.system !== undefined ? { system: params.system } : {}),
+    messages: [
+      {
+        role: "user",
+        content: [
+          ...params.pdfs.map((pdf) => ({
+            type: "document",
+            source: { type: "base64", media_type: "application/pdf", data: pdf.base64 },
+          })),
+          { type: "text", text: params.prompt },
+        ],
+      },
+    ],
+  };
+}
+
+function parseAnthropicPdfResponse(json: Record<string, unknown>, label: string): string {
   const responseContent = json.content;
   if (!Array.isArray(responseContent)) {
-    throw new Error("Anthropic PDF response missing content array.");
+    throw new Error(label + " PDF response missing content array.");
   }
-
   const text = responseContent
     .flatMap((block) =>
       isRecord(block) && block.type === "text" && typeof block.text === "string"
@@ -208,12 +227,123 @@ export async function anthropicAnalyzePdf(
         : [],
     )
     .join("");
-
   if (!text.trim()) {
-    throw new Error("Anthropic PDF returned no text.");
+    throw new Error(label + " PDF returned no text.");
   }
-
   return text.trim();
+}
+
+// FORK: native PDF analysis over GitHub Copilot /v1/messages (Claude models)
+export async function copilotAnthropicAnalyzePdf(
+  params: NativePdfAnalysisParams & { maxTokens?: number },
+): Promise<string> {
+  const apiKey = normalizeSecretInput(params.apiKey);
+  if (!apiKey) {
+    throw new Error("GitHub Copilot Anthropic PDF: apiKey required");
+  }
+  const requestHeaders: Record<string, string> = {
+    ...params.requestConfig?.headers,
+    Authorization: "Bearer " + apiKey,
+    "anthropic-version": "2023-06-01",
+  };
+  const json = await postNativePdfJson({
+    model: params.model,
+    provider: "github-copilot",
+    api: "anthropic-messages",
+    label: "GitHub Copilot Anthropic",
+    baseUrl: params.baseUrl,
+    defaultBaseUrl: "https://api.individual.githubcopilot.com",
+    resolveUrl: (baseUrl) => baseUrl.replace(/\/+$/, "") + "/v1/messages",
+    headers: requestHeaders,
+    body: buildAnthropicPdfBody({
+      modelId: params.modelId,
+      maxTokens: params.maxTokens,
+      pdfs: params.pdfs,
+      prompt: params.prompt,
+    }),
+    request: params.requestConfig?.request,
+    defaultAuthHeader: "authorization",
+    signal: params.signal,
+  });
+  return parseAnthropicPdfResponse(json, "GitHub Copilot Anthropic");
+}
+
+// FORK: native PDF analysis over OpenAI-compatible /responses (Copilot GPT/MAI models)
+export async function openaiResponsesAnalyzePdf(
+  params: NativePdfAnalysisParams & { maxTokens?: number; provider?: string; label?: string },
+): Promise<string> {
+  const apiKey = normalizeSecretInput(params.apiKey);
+  const provider = params.provider ?? "github-copilot";
+  const label = params.label ?? "GitHub Copilot Responses";
+  if (!apiKey) {
+    throw new Error(label + " PDF: apiKey required");
+  }
+  const requestHeaders: Record<string, string> = {
+    ...params.requestConfig?.headers,
+    Authorization: "Bearer " + apiKey,
+  };
+  const json = await postNativePdfJson({
+    model: params.model,
+    provider,
+    api: "openai-responses",
+    label,
+    baseUrl: params.baseUrl,
+    defaultBaseUrl: "https://api.individual.githubcopilot.com",
+    resolveUrl: (baseUrl) => baseUrl.replace(/\/+$/, "") + "/responses",
+    headers: requestHeaders,
+    body: {
+      model: params.modelId,
+      max_output_tokens: params.maxTokens ?? 4096,
+      input: [
+        {
+          role: "user",
+          content: [
+            ...params.pdfs.map((pdf, index) => ({
+              type: "input_file",
+              filename: "document-" + String(index + 1) + ".pdf",
+              file_data: "data:application/pdf;base64," + pdf.base64,
+            })),
+            { type: "input_text", text: params.prompt },
+          ],
+        },
+      ],
+    },
+    request: params.requestConfig?.request,
+    defaultAuthHeader: "authorization",
+    signal: params.signal,
+  });
+  if (json.error != null) {
+    throw new Error(label + " PDF returned an error response.");
+  }
+  if (json.status === "failed" || json.status === "incomplete") {
+    throw new Error(label + " PDF ended with status " + json.status + ".");
+  }
+  const output = json.output;
+  if (!Array.isArray(output)) {
+    throw new Error(label + " PDF response missing output array.");
+  }
+  const texts: string[] = [];
+  for (const item of output) {
+    if (!isRecord(item) || item.type !== "message" || !Array.isArray(item.content)) {
+      continue;
+    }
+    for (const part of item.content) {
+      if (!isRecord(part)) {
+        continue;
+      }
+      if (part.type === "refusal") {
+        throw new Error(label + " PDF request was refused.");
+      }
+      if (part.type === "output_text" && typeof part.text === "string") {
+        texts.push(part.text);
+      }
+    }
+  }
+  const text = texts.join("").trim();
+  if (!text) {
+    throw new Error(label + " PDF returned no text.");
+  }
+  return text;
 }
 
 export async function geminiAnalyzePdf(params: NativePdfAnalysisParams): Promise<string> {

@@ -490,6 +490,7 @@ function createResponsesTransportExecutor(config: {
             }
             const websocket = createOpenAIResponsesWebSocketStream({
               client,
+              model,
               request: params,
               restoreRequest: (request) =>
                 restoreResponsesReasoningState(context, model, responsesOptions, request),

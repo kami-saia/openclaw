@@ -76,6 +76,7 @@ export type ModelCatalogCompatConfig = {
   supportsLongCacheRetention?: boolean;
   supportsPromptCacheKey?: boolean;
   supportsResponsesContinuation?: boolean;
+  supportsResponsesWebSocket?: boolean;
   supportsTools?: boolean;
   codeMode?: "preferred" | "capable";
   requiresStringContent?: boolean;

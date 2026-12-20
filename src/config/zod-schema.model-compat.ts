@@ -103,7 +103,10 @@ export const ModelCompatSchema = z
     supportsEagerToolInputStreaming: z.boolean().optional(),
     supportsLongCacheRetention: z.boolean().optional(),
   } satisfies Record<
-    Exclude<keyof ModelCatalogCompatConfig, "supportedServiceTiers" | "supportsTopP">,
+    Exclude<
+      keyof ModelCatalogCompatConfig,
+      "supportedServiceTiers" | "supportsTopP" | "supportsResponsesWebSocket"
+    >,
     z.ZodType
   >)
   .optional();

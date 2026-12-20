@@ -230,23 +230,37 @@ function resolveCopilotModelFamily(entry: CopilotApiModelEntry, id: string): str
   );
 }
 
+// FORK: detect ws:/responses advertisement in Copilot /models supported_endpoints
+function hasCopilotResponsesWebSocketEndpoint(entry: CopilotApiModelEntry): boolean {
+  if (!Array.isArray(entry.supported_endpoints)) {
+    return false;
+  }
+  return entry.supported_endpoints.some(
+    (endpoint) =>
+      typeof endpoint === "string" &&
+      endpoint.trim().toLowerCase().replace(/\/+$/, "") === "ws:/responses",
+  );
+}
+
 function mergeCopilotCompat(
   base: ModelDefinitionConfig["compat"] | undefined,
   reasoningEfforts: string[] | null | undefined,
+  supportsResponsesWebSocket = false,
 ): ModelDefinitionConfig["compat"] | undefined {
-  if (!Array.isArray(reasoningEfforts)) {
-    return base;
-  }
-  return {
-    ...base,
-    supportedReasoningEfforts: [
+  const next: Record<string, unknown> = base ? { ...base } : {};
+  if (Array.isArray(reasoningEfforts)) {
+    next.supportedReasoningEfforts = [
       ...new Set(
         reasoningEfforts
           .map((effort) => normalizeOptionalLowercaseString(effort))
           .filter((effort): effort is string => Boolean(effort)),
       ),
-    ],
-  };
+    ];
+  }
+  if (supportsResponsesWebSocket) {
+    next.supportsResponsesWebSocket = true;
+  }
+  return Object.keys(next).length > 0 ? (next as ModelDefinitionConfig["compat"]) : undefined;
 }
 
 function mapCopilotApiModelToDefinition(
@@ -282,7 +296,11 @@ function mapCopilotApiModelToDefinition(
       asPositiveSafeInteger(limits?.max_context_window_tokens) ?? DEFAULT_CONTEXT_WINDOW,
     );
   const api = resolveCopilotApi(entry);
-  const compat = mergeCopilotCompat(resolveCopilotModelCompat(id, api), supports?.reasoning_effort);
+  const compat = mergeCopilotCompat(
+    resolveCopilotModelCompat(id, api),
+    supports?.reasoning_effort,
+    api === "openai-responses" && hasCopilotResponsesWebSocketEndpoint(entry),
+  );
   const efforts = compat?.supportedReasoningEfforts;
   const params =
     api === "anthropic-messages" && efforts?.includes("xhigh")

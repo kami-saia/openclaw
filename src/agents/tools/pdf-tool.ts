@@ -15,6 +15,7 @@ import {
 } from "../../media/media-reference.js";
 import { extractPdfContent, type PdfExtractedContent } from "../../media/pdf-extract.js";
 import { loadWebMediaRaw } from "../../media/web-media.js";
+import { wrapProviderSimpleCompletionStreamFn } from "../../plugins/provider-runtime.js";
 import { runWithAsyncWorkResources } from "../../shared/async-work-resources.js";
 import { trackAsyncWork } from "../../shared/async-work-scope.js";
 import {
@@ -59,7 +60,12 @@ import {
   hasToolModelConfig,
   prepareToolAuthProfileStore,
 } from "./model-config.helpers.js";
-import { anthropicAnalyzePdf, geminiAnalyzePdf } from "./pdf-native-providers.js";
+import {
+  anthropicAnalyzePdf,
+  copilotAnthropicAnalyzePdf,
+  geminiAnalyzePdf,
+  openaiResponsesAnalyzePdf,
+} from "./pdf-native-providers.js";
 import { buildPdfExtractionContext, parsePageRange, resolvePdfInputs } from "./pdf-tool.helpers.js";
 import {
   coercePdfModelConfig,
@@ -431,16 +437,24 @@ export function createPdfTool(options?: {
               ? (auth.apiKey ?? "")
               : requireApiKey(auth, model.provider);
 
-          if (providerSupportsNativePdfDocument({ providerId: provider })) {
-            if (password) {
-              throw new Error(
-                `password is not supported with native PDF providers (${provider}/${modelId}). Remove password, or use a non-native model for encrypted PDFs.`,
-              );
-            }
-            if (pageNumbers && pageNumbers.length > 0) {
-              throw new Error(
-                `pages is not supported with native PDF providers (${provider}/${modelId}). Remove pages, or use a non-native model for page filtering.`,
-              );
+          // FORK: route GitHub Copilot /v1/messages & /responses models to native PDF when no password/page filter is requested
+          const isCopilotNativePdf =
+            provider === "github-copilot" &&
+            (model.api === "anthropic-messages" || model.api === "openai-responses") &&
+            !password &&
+            !(pageNumbers && pageNumbers.length > 0);
+          if (providerSupportsNativePdfDocument({ providerId: provider }) || isCopilotNativePdf) {
+            if (!isCopilotNativePdf) {
+              if (password) {
+                throw new Error(
+                  `password is not supported with native PDF providers (${provider}/${modelId}). Remove password, or use a non-native model for encrypted PDFs.`,
+                );
+              }
+              if (pageNumbers && pageNumbers.length > 0) {
+                throw new Error(
+                  `pages is not supported with native PDF providers (${provider}/${modelId}). Remove pages, or use a non-native model for page filtering.`,
+                );
+              }
             }
 
             assertModelCurrent();
@@ -453,20 +467,50 @@ export function createPdfTool(options?: {
                 ? anthropicAnalyzePdf
                 : provider === "google"
                   ? geminiAnalyzePdf
-                  : undefined;
+                  : isCopilotNativePdf
+                    ? model.api === "anthropic-messages"
+                      ? copilotAnthropicAnalyzePdf
+                      : openaiResponsesAnalyzePdf
+                    : undefined;
             if (analyzePdf) {
+              let providerHeaders = omitNullRequestHeaders(model.headers);
+              if (isCopilotNativePdf) {
+                let capturedHeaders: Record<string, string> | undefined;
+                const wrapped = wrapProviderSimpleCompletionStreamFn({
+                  provider,
+                  config: effectiveCfg,
+                  workspaceDir: runtimeWorkspaceDir,
+                  context: {
+                    config: effectiveCfg,
+                    workspaceDir: runtimeWorkspaceDir,
+                    provider,
+                    modelId,
+                    model,
+                    streamFn: (_m, _c, opts) => {
+                      capturedHeaders = omitNullRequestHeaders(opts?.headers);
+                      return undefined as never;
+                    },
+                  },
+                });
+                if (wrapped) {
+                  void wrapped(model, { messages: [] }, { headers: providerHeaders });
+                  if (capturedHeaders) {
+                    providerHeaders = capturedHeaders;
+                  }
+                }
+              }
               const text = await analyzePdf({
                 model,
                 apiKey,
                 modelId,
                 prompt: promptRaw,
                 pdfs,
-                ...(provider === "anthropic"
+                ...(provider === "anthropic" || isCopilotNativePdf
                   ? { maxTokens: resolvePdfToolMaxTokens(model.maxTokens) }
                   : {}),
                 baseUrl: model.baseUrl,
                 requestConfig: {
-                  headers: omitNullRequestHeaders(model.headers),
+                  headers: providerHeaders,
                   request: getModelProviderRequestTransport(model),
                 },
                 signal: modelSignal,

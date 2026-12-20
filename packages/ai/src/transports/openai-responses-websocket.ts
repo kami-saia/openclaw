@@ -27,7 +27,10 @@ import {
   OpenAIResponsesWebSocketPreDispatchError,
   OpenAIResponsesWebSocketSafeRetryError,
 } from "./openai-responses-contracts.js";
-import { isOfficialOpenAIResponsesBaseUrl } from "./openai-responses-endpoint.js";
+import {
+  isOfficialOpenAIResponsesBaseUrl,
+  supportsResponsesWebSocketEndpoint,
+} from "./openai-responses-endpoint.js";
 import {
   responsesInputFingerprint,
   type ResponsesInputReplay,
@@ -154,8 +157,39 @@ function markDegradedWebSocketConnection(
 
 type PreparedWebSocketConnection = ReturnType<typeof prepareWebSocketConnection>;
 
-function prepareWebSocketConnection(client: OpenAI, headers: ModelRequestHeaders | undefined) {
-  if (!isOfficialOpenAIResponsesBaseUrl(client.baseURL)) {
+type AdmittedWebSocketModel = {
+  provider: string;
+  api: string;
+  baseUrl?: string;
+  compat?: unknown;
+};
+
+function isAdmittedWebSocketBaseUrl(
+  baseURL: string | undefined,
+  model: AdmittedWebSocketModel | undefined,
+): boolean {
+  if (!model) {
+    return isOfficialOpenAIResponsesBaseUrl(baseURL);
+  }
+  if (!supportsResponsesWebSocketEndpoint({ ...model, baseUrl: baseURL })) {
+    return false;
+  }
+  if (model.baseUrl) {
+    const effectiveOrigin = baseURL ? URL.parse(baseURL)?.origin : undefined;
+    const admittedOrigin = URL.parse(model.baseUrl)?.origin;
+    if (!effectiveOrigin || !admittedOrigin || effectiveOrigin !== admittedOrigin) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function prepareWebSocketConnection(
+  client: OpenAI,
+  headers: ModelRequestHeaders | undefined,
+  model?: AdmittedWebSocketModel,
+) {
+  if (!isAdmittedWebSocketBaseUrl(client.baseURL, model)) {
     throw new Error("OpenAI Responses WebSocket requires the official API endpoint");
   }
   if (typeof client.apiKey !== "string" || client.apiKey.length === 0) {
@@ -337,6 +371,7 @@ function readServerEvent(
 
 export function createOpenAIResponsesWebSocketStream(params: {
   client: OpenAI;
+  model?: AdmittedWebSocketModel;
   request: Record<string, unknown>;
   restoreRequest?: (request: ResponsesContinuationRequest) => ResponsesContinuationRequest;
   mode: OpenAIResponsesWebSocketMode;
@@ -348,7 +383,7 @@ export function createOpenAIResponsesWebSocketStream(params: {
   onActiveResponse?: StreamOptions["onActiveResponse"];
   steeringInput?: (messages: readonly UserMessage[]) => ResponseInput | Promise<ResponseInput>;
 }): OpenAIResponsesWebSocketStream {
-  const connection = prepareWebSocketConnection(params.client, params.headers);
+  const connection = prepareWebSocketConnection(params.client, params.headers, params.model);
   const sessionId = params.providerState?.sessionId;
   let fullRequest = sanitizeWebSocketRequest(params.request);
   const requestModel = typeof fullRequest.model === "string" ? fullRequest.model : "";
