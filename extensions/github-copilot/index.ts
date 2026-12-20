@@ -446,10 +446,6 @@ export default definePluginEntry({
       };
     }
 
-    api.registerDecisionProvider(buildGithubCopilotDecisionProvider());
-    api.registerImageGenerationProvider(buildGithubCopilotImageGenerationProvider());
-    api.registerEmbeddingProvider(githubCopilotMemoryEmbeddingProviderAdapter);
-
     api.registerProvider({
       id: PROVIDER_ID,
       label: "GitHub Copilot",
@@ -556,5 +552,9 @@ export default definePluginEntry({
         );
       },
     });
+
+    api.registerEmbeddingProvider(githubCopilotMemoryEmbeddingProviderAdapter);
+    api.registerDecisionProvider(buildGithubCopilotDecisionProvider());
+    api.registerImageGenerationProvider(buildGithubCopilotImageGenerationProvider());
   },
 });
