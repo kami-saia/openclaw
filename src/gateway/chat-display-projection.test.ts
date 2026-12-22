@@ -21,6 +21,7 @@ import {
   projectChatDisplayMessagesWithState,
 } from "./chat-display-projection.js";
 import { sanitizeChatHistoryMessages } from "./chat-display-projection.sanitize.js";
+import { projectChatHistoryTextOnly } from "./chat-history-text-only.js";
 
 const text = (value: string) => ({ type: "text", text: value });
 
@@ -745,6 +746,49 @@ const failed = assistant([], {
   __openclaw: { id: "failed", seq: 2, runId: "run-a" },
 });
 const tool = { type: "toolCall", id: "partial-call", name: "read", arguments: {} };
+
+it("keeps the final answer label on text that shares a message with a tool call", () => {
+  const labelled = phasedText("Here is the answer", "final_answer");
+  const rows = sanitizeChatHistoryMessages([
+    assistant([phasedText("Checking", "commentary"), labelled, tool], {}),
+  ]);
+  expect(rows).toEqual([assistant([labelled, tool], {})]);
+  expect(sanitizeChatHistoryMessages(rows)).toEqual(rows);
+  expect(projectChatHistoryTextOnly(rows)).toEqual([assistant([labelled], {})]);
+});
+
+it("keeps opaque and extra signature data out of messages with a tool call", () => {
+  const signed = (value: string, textSignature: string) => ({ ...text(value), textSignature });
+  const extra = JSON.stringify({ v: 1, id: "a", phase: "final_answer", replay: "opaque" });
+  expect(
+    sanitizeChatHistoryMessages([
+      assistant([signed("Opaque", "b3BhcXVlLXJlcGxheQ=="), tool], {}),
+      assistant([signed("Extra", extra), tool], {}),
+      assistant([signed("No phase", JSON.stringify({ v: 1, id: "b" })), tool], {}),
+    ]),
+  ).toEqual([
+    assistant([text("Opaque"), tool], {}),
+    assistant(
+      [signed("Extra", JSON.stringify({ v: 1, id: "a", phase: "final_answer" })), tool],
+      {},
+    ),
+    assistant([text("No phase"), tool], {}),
+  ]);
+});
+
+it("selects the labelled answer over unlabelled text beside a tool call, even when truncated", () => {
+  const final = phasedText("Final answer ".repeat(10), "final_answer");
+  const [row] = projectChatHistoryTextOnly(
+    sanitizeChatHistoryMessages([assistant([text("Unlabelled"), final, tool], {})], 40),
+  );
+  expect(row).toMatchObject({
+    content: [text("Unlabelled"), { type: "text", textSignature: final.textSignature }],
+  });
+  const visible = extractTextFromMessage(row);
+  expect(visible).toMatch(/^Final answer/);
+  expect(visible.length).toBeLessThan(final.text.length);
+  expect(visible).not.toContain("Unlabelled");
+});
 const answer = assistant([text("Recovered answer")], {
   stopReason: "stop",
   __openclaw: { id: "answer", seq: 3, runId: "run-a" },

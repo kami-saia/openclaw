@@ -274,7 +274,8 @@ function projectAssistantMixedToolContent(content: unknown[], maxChars: number):
       projectedContent.push(block);
       continue;
     }
-    if (parseAssistantTextSignature(entry)?.phase === "commentary") {
+    const signature = parseAssistantTextSignature(entry);
+    if (signature?.phase === "commentary") {
       continue;
     }
     if (typeof entry.text !== "string" || !entry.text.trim()) {
@@ -282,7 +283,14 @@ function projectAssistantMixedToolContent(content: unknown[], maxChars: number):
     }
     const truncated = truncateChatHistoryText(entry.text, maxChars);
     if (truncated.text.trim()) {
-      projectedContent.push({ type: "text", text: truncated.text });
+      projectedContent.push({
+        type: "text",
+        text: truncated.text,
+        // Providers also keep opaque replay data in textSignature; expose only the phase label.
+        ...(signature?.phase === "final_answer"
+          ? { textSignature: JSON.stringify({ v: 1, id: signature.id, phase: signature.phase }) }
+          : {}),
+      });
       hasVisibleText = true;
     }
   }
