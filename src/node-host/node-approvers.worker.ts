@@ -51,6 +51,7 @@ function toNullProtoUsed(raw: unknown): Record<string, number> {
   if (!raw || typeof raw !== "object") {
     return out;
   }
+  // SAFETY: non-null object checked above; each value is checked below.
   for (const [id, expiresAt] of Object.entries(raw as Record<string, unknown>)) {
     if (typeof expiresAt === "number" && Number.isFinite(expiresAt)) {
       Object.defineProperty(out, id, {
@@ -136,6 +137,7 @@ function listApprovers(_input: Record<string, never>, context: WorkerWriteOperat
   return context.write(
     ({ db }) => {
       const row = readConfigMachineStateRowInDatabase(db, NODE_APPROVERS_STATE_KEY);
+      // SAFETY: this worker is the only writer; normalizeState repairs older rows.
       return normalizeState(row ? (JSON.parse(row.value_json) as ApproversState) : undefined)
         .approvers;
     },
@@ -165,6 +167,7 @@ function addApproverOp(
         },
         input.nowMs,
       );
+      // SAFETY: the update callback assigns approver before it returns.
       return approver as ExecApprover;
     },
     { operationLabel: "node-approvers.add" },
@@ -236,6 +239,7 @@ function pairingStatus(
   return context.write(
     ({ db }) => {
       const row = readConfigMachineStateRowInDatabase(db, NODE_APPROVERS_PAIRING_STATE_KEY);
+      // SAFETY: this worker is the only writer of the pairing row.
       const pairing = row ? (JSON.parse(row.value_json) as PairingState) : undefined;
       if (pairing?.code !== input.code) {
         return { state: "gone" };
@@ -270,6 +274,7 @@ function enrollApprover(
       let accepted = false;
       const approversRow = readConfigMachineStateRowInDatabase(db, NODE_APPROVERS_STATE_KEY);
       const current = normalizeState(
+        // SAFETY: this worker is the only writer; normalizeState repairs older rows.
         approversRow ? (JSON.parse(approversRow.value_json) as ApproversState) : undefined,
       );
       const full =
@@ -329,6 +334,7 @@ function enrollApprover(
         },
         input.nowMs,
       );
+      // SAFETY: the update callback assigns approver before it returns.
       return { ok: true, approver: approver as ExecApprover };
     },
     { operationLabel: "node-approvers.enroll" },

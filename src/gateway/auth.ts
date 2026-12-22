@@ -508,10 +508,7 @@ async function authorizeGatewayConnectCore(
   const explicitSharedSecretAuth = hasExplicitSharedSecretAuth(connectAuth);
 
   if (ingressAttribution?.kind === "openclaw-id-tunnel") {
-    return await authorizeOpenClawIdTunnel(
-      ingressAttribution.peerKey,
-      authSurface === "ws-control-ui",
-    );
+    return await authorizeOpenClawIdTunnel(ingressAttribution, authSurface === "ws-control-ui");
   }
   // Paired-tunnel peers prove a bootstrap or device token bound to their key;
   // shared secrets, mode none, Tailscale and trusted-proxy never apply.
@@ -655,11 +652,13 @@ async function authorizeGatewayConnectCore(
 }
 
 async function authorizeOpenClawIdTunnel(
-  peerKey: string,
+  { peerKey, resolveChannel }: Extract<GatewayIngressAttribution, { kind: "openclaw-id-tunnel" }>,
   allowNode: boolean,
 ): Promise<GatewayAuthResult> {
-  const principal = await resolveOpenClawIdTunnelPrincipal(peerKey);
-  if (!principal) {
+  const principal = resolveChannel
+    ? resolveChannel()
+    : await resolveOpenClawIdTunnelPrincipal(peerKey);
+  if (!principal || principal.peerKey !== peerKey) {
     return { ok: false, reason: "openclaw_id_not_admitted" };
   }
   if (principal.kind === "node" && !allowNode) {

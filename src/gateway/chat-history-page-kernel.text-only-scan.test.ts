@@ -16,6 +16,8 @@ function toolMsg(id: string, seq: number, size = 120) {
 function baseParams(maxHistoryBytes: number) {
   return {
     entry: undefined,
+    provider: undefined,
+    offset: undefined,
     sessionId: "s-scan",
     storePath: "/tmp/store",
     sessionAgentId: "main",
@@ -25,6 +27,8 @@ function baseParams(maxHistoryBytes: number) {
     effectiveMaxChars: 4_000,
     messageId: "m-anchor",
     pageCursor: {
+      sessionId: "s-scan",
+      messageId: "m-anchor",
       source: createTranscriptDisplaySource(["s-scan:active"]),
       direction: "older" as const,
     },

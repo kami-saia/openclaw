@@ -39,7 +39,8 @@ import { publishUserPreferencesChanged } from "./user-preference-events.js";
 const pinFields = new Set([
   ...SESSION_PATCH_ADDRESS_KEYS,
   "pinned",
-  "expectedCreatedIndependently",
+  "expectedSidebarRoot",
+  "expectedSidebarParentKey",
   "expectedCategory",
   "expectedArchived",
 ]);

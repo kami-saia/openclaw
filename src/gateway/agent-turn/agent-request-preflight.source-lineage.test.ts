@@ -175,7 +175,7 @@ it("keeps parent assignment context only for an attested visible child's own spa
         spawned: true,
         trusted: true,
         assignment: false,
-        relation: false,
+        relation: true, // FORK: hidden subagents get the verified-parent framing too.
       },
     ]) {
       const key = `agent:main:${spec.name === "hidden" ? "subagent" : "dashboard"}:${spec.name}-target`;

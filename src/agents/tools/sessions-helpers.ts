@@ -79,7 +79,7 @@ export const SessionListRowSchema = Type.Object(
       "derivedTitle",
       "lastMessagePreview",
       "parentSessionKey",
-      "createdIndependently",
+      "sidebarRoot",
       "hasBoard",
       "model",
       "contextTokens",

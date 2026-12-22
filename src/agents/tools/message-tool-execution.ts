@@ -37,6 +37,7 @@ import { withChannelReadAuthority } from "../../shared/channel-read-authority.js
 import { sessionDeliveryChannel } from "../../utils/delivery-context.read.js";
 import { normalizeMessageChannel } from "../../utils/message-channel.js";
 import { resolveSessionAgentId } from "../agent-scope.js";
+import { bindAgentToolAvailability } from "../agent-tool-availability.js";
 import { runWithAgentToolSourceExecutionScope } from "../agent-tool-source-execution-guard.js";
 import * as embeddedMessageDelivery from "../embedded-agent-message-delivery.js";
 import { isMessageToolConversationCreateActionName } from "../embedded-agent-messaging.js";
@@ -76,6 +77,7 @@ import {
 } from "./message-tool-scheduled-execution.js";
 import { MessageToolSchema } from "./message-tool-schema.js";
 import { resolveExecutingMessageSendFinal } from "./message-tool-send-final.js";
+import { prepareMessageSendRun, startMessageSendRun } from "./message-tool-send-run.js";
 import { resolveMessageToolSourceMirrorContext } from "./message-tool-source-mirror-context.js";
 import {
   enforceSourceReplyOnlyMessageAction,
@@ -183,6 +185,7 @@ function* createMessageToolSteps(
         scheduledAccountScope: resolveMessageToolScheduledAccountScope(
           options?.scheduledToolPolicy,
           sessionEntry,
+          turnAuthority.scheduledDiscordRead,
         ),
         sessionKey: options?.agentSessionKey,
         sessionId: options?.sessionId,
@@ -226,7 +229,8 @@ function* createMessageToolSteps(
         }
       : undefined;
 
-  return {
+  let sessionsSendCallable = false;
+  const tool: AnyAgentTool = {
     label: "Message",
     name: "message",
     displaySummary: "Send and manage messages across configured channels.",
@@ -257,6 +261,11 @@ function* createMessageToolSteps(
         throw new Error("File output requires an owning agent session.");
       }
       delete params.output;
+      const runRequested = readBooleanParam(params, "run") === true;
+      delete params.run;
+      if (runRequested && action !== "send") {
+        throw new Error('run=true is supported only for action="send".');
+      }
       const {
         authorization: trustedTurnContext,
         currentPromptReaction,
@@ -502,6 +511,19 @@ function* createMessageToolSteps(
       assertActionCurrent();
 
       const accountId = explicitAccountId ?? scheduledAccountId ?? agentAccountId;
+      const sendRun = runRequested
+        ? await decisions.runBoundaryAsync(async () =>
+            prepareMessageSendRun({
+              args: params,
+              cfg,
+              channel: scope.channel,
+              agentId: resolvedAgentId,
+              ownSessionKeys: [options?.agentSessionKey, options?.runSessionKey],
+              sessionsSend: sessionsSendCallable ? options?.sessionsSend : undefined,
+            }),
+          )
+        : undefined;
+      assertActionCurrent();
       const pollVoteEchoRoute = resolvePollVoteEchoRoute({
         action,
         args: params,
@@ -568,6 +590,10 @@ function* createMessageToolSteps(
                   action,
                   params: actionParams,
                   actionOrigin: "message-tool",
+                  // Core delivery reports the posted text that the destination turn receives.
+                  ...(sendRun
+                    ? { forceCoreDelivery: true, checkSessionRoute: sendRun.checkRoute }
+                    : {}),
                   responsePrefixContext:
                     options?.modelProvider && options.modelId
                       ? resolveModelResponsePrefixContext({
@@ -818,6 +844,14 @@ function* createMessageToolSteps(
               }
             }
           }
+          if (sendRun) {
+            const run = await startMessageSendRun(sendRun, result, toolCallId, signal);
+            response = {
+              ...response,
+              content: [...response.content, { type: "text", text: JSON.stringify({ run }) }],
+              details: { ...asOptionalRecord(response.details), run },
+            };
+          }
           const notice =
             result.kind === "send" && !result.dryRun ? result.normalization?.notice : undefined;
           return embeddedMessageDelivery.attachEmbeddedMessageDeliveryFact(
@@ -831,4 +865,9 @@ function* createMessageToolSteps(
       );
     },
   };
+  return bindAgentToolAvailability(tool, {
+    prepare(_preparedTool, callableTools) {
+      sessionsSendCallable = callableTools.has("sessions_send");
+    },
+  });
 }

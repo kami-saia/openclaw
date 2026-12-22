@@ -18,8 +18,6 @@ export type SessionEntryWriteOptions = {
   allowStoredAliases?: boolean;
   profileInvolvement?: SessionEntry["profileInvolvement"];
   providerReviewMutation?: boolean;
-  /** Only an explicit sessions.patch may add the one-way independence stamp. */
-  independenceMutation?: boolean;
   shellCallMutation?: boolean;
   authoringPresentationMutation?: boolean;
   canonicalPreviousEntry?: SessionEntry | null;

@@ -66,6 +66,7 @@ export function parseExecApprovalSignature(value: unknown): ExecApprovalSignatur
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
   }
+  // SAFETY: non-null, non-array object checked above.
   const { approverId, payloadJSON, signature } = value as Record<string, unknown>;
   if (
     typeof approverId !== "string" ||
@@ -132,7 +133,9 @@ function parsePayload(payloadJSON: string): SignedApprovalPayload | null {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return null;
   }
+  // SAFETY: non-null, non-array object checked above.
   const p = parsed as Record<string, unknown>;
+  // SAFETY: nullish, type and argv are all checked before use below.
   const binding = p.binding as Record<string, unknown> | null | undefined;
   if (
     p.v !== SIGNED_APPROVAL_PAYLOAD_VERSION ||
@@ -148,6 +151,7 @@ function parsePayload(payloadJSON: string): SignedApprovalPayload | null {
   ) {
     return null;
   }
+  // SAFETY: every required payload field was checked above.
   return parsed as SignedApprovalPayload;
 }
 
@@ -156,6 +160,7 @@ function canonical(value: unknown): string {
     return "[" + value.map(canonical).join(",") + "]";
   }
   if (value && typeof value === "object") {
+    // SAFETY: non-null, non-array object checked above.
     const entries = Object.entries(value as Record<string, unknown>)
       .filter(([, v]) => v !== undefined)
       .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));

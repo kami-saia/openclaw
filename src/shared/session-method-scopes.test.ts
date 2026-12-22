@@ -22,7 +22,7 @@ it("allows session-scoped visibility mutations for single and batch patch", () =
   const visibilityTarget = {
     ...target,
     expectedSessionId: "session-1",
-    expectedCreatedIndependently: false,
+    expectedSidebarRoot: false,
     expectedCategory: null,
     expectedArchived: false,
   };

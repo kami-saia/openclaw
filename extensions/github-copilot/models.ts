@@ -260,6 +260,7 @@ function mergeCopilotCompat(
   if (supportsResponsesWebSocket) {
     next.supportsResponsesWebSocket = true;
   }
+  // SAFETY: next holds only compat fields plus the discovery-only WebSocket flag.
   return Object.keys(next).length > 0 ? (next as ModelDefinitionConfig["compat"]) : undefined;
 }
 

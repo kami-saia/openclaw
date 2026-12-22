@@ -37,6 +37,7 @@ describe("stageUserTurnPendingInput goalRetry", () => {
     await stageUserTurnPendingInput(recorder, target, {
       runId: "run-1",
       storageTarget,
+      message: { role: "user", content: "continue", timestamp: 1 },
       goalRetry: true,
     } as Options);
     const options = stagedOptions();
@@ -50,6 +51,7 @@ describe("stageUserTurnPendingInput goalRetry", () => {
     await stageUserTurnPendingInput(recorder, target, {
       runId: "run-2",
       storageTarget,
+      message: { role: "user", content: "continue", timestamp: 1 },
       goalRetry: false,
       retryCancelled: true,
     } as Options);

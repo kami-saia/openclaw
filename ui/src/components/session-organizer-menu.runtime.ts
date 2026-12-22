@@ -76,7 +76,7 @@ function canPreviewSidebarPromotion(
     !session.isChild ||
     !session.sessionId ||
     session.archived ||
-    session.createdIndependently ||
+    session.sidebarRoot ||
     organizer.isPersonalSessionPin(session.key) ||
     !organizer.deps.isUngroupedPromotion(session)
   ) {

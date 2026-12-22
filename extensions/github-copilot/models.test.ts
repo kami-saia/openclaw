@@ -499,12 +499,10 @@ describe("fetchCopilotModelCatalog", () => {
       ),
     );
     const models = await fetchCatalogWithFetch(fetchImpl);
-    expect(models.find((m) => m.id === "gpt-6.3-astra")?.compat?.supportsResponsesWebSocket).toBe(
-      true,
-    );
-    expect(
-      models.find((m) => m.id === "grok-4.7")?.compat?.supportsResponsesWebSocket,
-    ).toBeUndefined();
+    const compatOf = (id: string) => models.find((m) => m.id === id)?.compat;
+    // Discovery-only flag: deliberately absent from the user-facing compat config type.
+    expect(compatOf("gpt-6.3-astra")).toHaveProperty("supportsResponsesWebSocket", true);
+    expect(compatOf("grok-4.7")).not.toHaveProperty("supportsResponsesWebSocket");
   });
   it.each(["copilotApiToken", "baseUrl"] as const)("rejects empty %s", async (field) => {
     const fetchImpl = vi.fn<typeof fetch>();

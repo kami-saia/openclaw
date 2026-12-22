@@ -1,8 +1,8 @@
 /** system.approvers.enroll: the phone pins its signing key with the code it scanned here. */
 import { z } from "zod";
 import type { NodeHostExecApprovalsMode } from "../config/zod-schema.node-host.js";
-import type { NodeInvokeResponder } from "./client.js";
 import { loadApproverNodeId } from "./approver-node-id.js";
+import type { NodeInvokeResponder } from "./client.js";
 import { decodeNodeInvokeParams } from "./invoke-payload.js";
 import type { enrollNodeApprover } from "./node-approvers.js";
 

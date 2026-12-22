@@ -18,7 +18,7 @@ suite.define(() => {
     const ownFailureKey = "agent:main:needs-attention";
     const now = Date.now();
     const parent = sessionRow(parentKey, "Prepare release", now, {
-      createdIndependently: true,
+      sidebarRoot: true,
       childSessions: [failedKey],
       status: "done",
       hasActiveRun: false,

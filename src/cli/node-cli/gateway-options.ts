@@ -11,7 +11,7 @@ import {
   normalizePairedTunnelRelayUrl,
   normalizePairedTunnelServerKey,
 } from "../../node-host/paired-tunnel-target.js";
-import { decodePairingSetupCode } from "../../pairing/setup-code.js";
+import { decodePairingSetupCode } from "../../pairing/setup-code-payload.js";
 
 type NodePairGatewayOptions = ReturnType<typeof resolveNodePairGatewayPayload>;
 

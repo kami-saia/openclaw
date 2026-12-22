@@ -11,18 +11,20 @@ const mocks = vi.hoisted(() => ({
   settleRestartRetainedSubagentRun: vi.fn(),
 }));
 
+// mock-isolation: asserts reactivation calls without the live registry.
 vi.mock("../../gateway/session-subagent-reactivation.js", () => ({
   reactivateCompletedSubagentSession: mocks.reactivateCompletedSubagentSession,
 }));
 
+// mock-isolation: restart adoption is asserted through spies, not registry state.
 vi.mock("../../agents/subagents/registry/subagent-registry.js", () => ({
   adoptRestartRetainedSubagentRun: mocks.adoptRestartRetainedSubagentRun,
   settleRestartRetainedSubagentRun: mocks.settleRestartRetainedSubagentRun,
 }));
 
-const visibleChildKey = "agent:main:dashboard:2aa41a1d-ac1e-46b6-85ad-ce3e2d4a2467";
+const visibleChildKey = "agent:main:dashboard:11111111-1111-4111-8111-111111111111";
 const hiddenChildKey = "agent:main:subagent:child-1";
-const parentKey = "agent:main:dashboard:ee6c5a16-b593-429f-9a1d-4d40894a1347";
+const parentKey = "agent:main:dashboard:22222222-2222-4222-8222-222222222222";
 
 const visibleEntry: SessionEntry = {
   sessionId: "visible-session",

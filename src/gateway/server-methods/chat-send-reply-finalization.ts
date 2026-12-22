@@ -70,6 +70,13 @@ type TranscriptMirrorResolution =
   | { kind: "blocked"; owner: TranscriptMirrorOwner }
   | { kind: "owner"; owner: TranscriptMirrorOwner };
 
+function matchesTranscriptSessionId(
+  entry: { sessionId: string } | undefined,
+  sessionId: string | undefined,
+): boolean {
+  return sessionId !== undefined && entry?.sessionId === sessionId;
+}
+
 function resolveTranscriptMirrorOwner(
   payloads: readonly ReplyPayload[],
 ): TranscriptMirrorResolution {
@@ -235,7 +242,10 @@ export async function finalizeChatSendDispatchedReplies(
     const useTranscriptMirrorOwner = Boolean(
       transcriptMirrorResolution.kind === "owner" &&
       transcriptMirrorOwner &&
-      requestedTranscriptSession?.entry?.sessionId === transcriptMirrorOwner.expectedSessionId,
+      matchesTranscriptSessionId(
+        requestedTranscriptSession?.entry,
+        transcriptMirrorOwner.expectedSessionId,
+      ),
     );
     if (transcriptMirrorResolution.kind === "owner" && !useTranscriptMirrorOwner) {
       context.logGateway.warn(
@@ -332,6 +342,12 @@ export async function finalizeChatSendDispatchedReplies(
     const persistedStatusNoticeOnly =
       finalPayloads.length > 0 && finalPayloads.every(isNonErrorStatusNoticePayload);
     if (shouldAppendAssistantTranscript) {
+      const directCommand =
+        params.commandText !== undefined &&
+        params.state === "final" &&
+        !useTranscriptMirrorOwner &&
+        matchesTranscriptSessionId(latestEntry, backingSessionId) &&
+        latestStorePath === session.storePath;
       const appended = await appendInjectedAssistantMessageToTranscript({
         sessionKey: transcriptSessionKey,
         message: transcriptReply,
@@ -340,6 +356,7 @@ export async function finalizeChatSendDispatchedReplies(
         storePath: latestStorePath,
         agentId: transcriptAgentId,
         idempotencyKey: clientRunId,
+        ...(directCommand ? { commandRunId: clientRunId } : {}),
         stopReason,
         ttsSupplement: ttsSupplementMarker,
         ...(contextFreeCommand ? { contextFreeCommand: true } : {}),
@@ -347,6 +364,9 @@ export async function finalizeChatSendDispatchedReplies(
         config: cfg,
         onMessageCommitted: retainCommittedChatReplyMedia,
       });
+      if (appended.commandConflict) {
+        throw new Error(appended.error);
+      }
       if (appended.ok) {
         message = broadcastAssistantContent?.length
           ? applyAssistantDeliveryDirectives({

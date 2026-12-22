@@ -514,8 +514,8 @@ data class ChatSessionEntry(
   val hasActiveRunMetadata: Boolean = hasActiveRun != null || activeRunIds != null,
   val hasActiveRunIdsMetadata: Boolean = activeRunIds != null,
   val parentSessionKey: String? = null,
-  /** Created independently (sessions_create or migrated): top level despite its parent link. */
-  val createdIndependently: Boolean? = null,
+  /** The Gateway keeps this row at the top level of navigation despite its parent link. */
+  val sidebarRoot: Boolean? = null,
   val worktreeId: String? = null,
   val hasWorktreeMetadata: Boolean = worktreeId != null,
   val spawnDepth: Int? = null,
@@ -652,6 +652,8 @@ data class ChatHistory(
   val olderComplete: Boolean = false,
   // Local paging evidence belongs to the accepted rows, not to the session ID.
   internal val loadedOlder: Boolean = false,
+  internal val pendingInputIds: Set<String> = emptySet(),
+  internal val consumedInputIds: Set<String> = emptySet(),
 ) {
   internal fun oldestPagingRow(): ChatMessage? {
     val first = messages.firstOrNull() ?: return null

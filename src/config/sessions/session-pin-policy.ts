@@ -6,21 +6,20 @@ import { buildAgentMainSessionKey } from "@openclaw/session-url-contract";
 import { parseAgentSessionKey } from "../../routing/session-key.js";
 import type { SessionEntry } from "./types.js";
 
-// Pins are top-level (independent) facts; promotion does not change execution lineage.
-// Durable dashboard sessions auto-parent to the agent main root for flow-up
-// notices and sidebar threads; that lineage does not make them nested children.
 export function isPinnableSessionEntry(
   storeKey: string,
-  entry: Pick<SessionEntry, "spawnedBy" | "parentSessionKey" | "createdIndependently"> | undefined,
+  entry:
+    | Pick<SessionEntry, "spawnedBy" | "parentSessionKey" | "sidebarRoot" | "$sidebarParentKey">
+    | undefined,
   parsed = parseAgentSessionKey(storeKey),
 ): boolean {
   if (normalizeLowercaseStringOrEmpty(parsed?.rest ?? storeKey).startsWith("subagent:")) {
     return false;
   }
-  if (entry?.createdIndependently === true) {
+  if (entry?.sidebarRoot === true) {
     return true;
   }
-  if (normalizeOptionalString(entry?.spawnedBy)) {
+  if (entry?.$sidebarParentKey || normalizeOptionalString(entry?.spawnedBy)) {
     return false;
   }
   const parentSessionKey = normalizeOptionalString(entry?.parentSessionKey);

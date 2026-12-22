@@ -1,8 +1,4 @@
-import {
-  isCronSessionKey,
-  isDashboardSessionKey,
-  isSubagentSessionKey,
-} from "../../../sessions/session-key-utils.js";
+import { isCronSessionKey, isDashboardSessionKey } from "../../../sessions/session-key-utils.js";
 import { ConversationScribeWork } from "../../knowledge-conversation-scribe.js";
 import { resolveReplyExpectation } from "../../reply-completion.js";
 import { resolveModelCallUrgency } from "../../run-trigger.js";
@@ -29,19 +25,6 @@ function isDirectInteractiveUserInput(
   );
 }
 
-function isInteractiveRequesterSession(attempt: {
-  sessionKey?: string;
-  spawnedBy?: string | null;
-}): boolean {
-  if (isSubagentSessionKey(attempt.sessionKey) || isCronSessionKey(attempt.sessionKey)) {
-    return false;
-  }
-  if (isDashboardSessionKey(attempt.sessionKey)) {
-    return true;
-  }
-  return !attempt.spawnedBy;
-}
-
 export function resolveUncheckedFileChanges(
   attempt: Parameters<typeof resolveModelCallUrgency>[0] & {
     oneShotCliRun?: boolean;
@@ -49,30 +32,29 @@ export function resolveUncheckedFileChanges(
     completionCheck?: EmbeddedRunCompletionCheck;
   },
 ) {
-  const tracker = attempt.completionCheck?.uncheckedFileChanges;
-  if (!tracker) {
-    return undefined;
-  }
-  if (attempt.oneShotCliRun) {
-    return tracker;
-  }
-  const urgency = resolveModelCallUrgency(attempt);
-  if (urgency === "foreground") {
-    return undefined;
-  }
-  if (urgency === "background") {
-    return tracker;
-  }
-  // FORK: visible dashboard sessions with direct user input and trusted subagent
-  // completion/settle handoffs returning to an interactive requester are live chat,
-  // not unattended runs (avoids duplicate final replies in chat history).
-  if (isDashboardSessionKey(attempt.sessionKey) && isDirectInteractiveUserInput(attempt)) {
-    return undefined;
-  }
-  if (attempt.trustedInternalHandoff && isInteractiveRequesterSession(attempt)) {
-    return undefined;
-  }
-  return tracker;
+  // The notice makes the model answer again after its first final was shown. Wake-ups in a chat
+  // session (exec completions, subagent reports to a parent) are "normal" urgency but land in front
+  // of the person, so only one-shot CLI runs, subagents, peer sessions_send requests (their result
+  // returns to the requesting agent) and background runs take the notice.
+  const provenance = attempt.inputProvenance;
+  const peerRequest =
+    provenance?.kind === "inter_session" &&
+    provenance.sourceTool === "sessions_send" &&
+    !provenance.sourceRole &&
+    !provenance.sourceRelation;
+  // FORK: a visible spawned dashboard chat answering its user, or resuming after its own
+  // subagents settle, is live chat too; a second final would duplicate the reply.
+  const liveDashboardTurn =
+    isDashboardSessionKey(attempt.sessionKey) &&
+    (isDirectInteractiveUserInput(attempt) || attempt.trustedInternalHandoff);
+  return attempt.oneShotCliRun ||
+    (attempt.spawnedBy && !liveDashboardTurn) ||
+    // FORK: a cron run resuming after its subagents settle is still unattended.
+    isCronSessionKey(attempt.sessionKey) ||
+    peerRequest ||
+    resolveModelCallUrgency(attempt) === "background"
+    ? attempt.completionCheck?.uncheckedFileChanges
+    : undefined;
 }
 
 export function prepareAttemptCompletionCheck(
@@ -85,7 +67,6 @@ export function prepareAttemptCompletionCheck(
   }
   const scribeCheck = resolveReplyExpectation(attempt) !== "optional";
   if (
-    scribeCheck &&
     !state.conversationScribe &&
     attempt.sessionKey &&
     attempt.prompt?.includes("knowledge_plan_conversations") &&
@@ -97,14 +78,15 @@ export function prepareAttemptCompletionCheck(
       attempt.config?.agents?.defaults?.userTimezone,
     );
   }
-  const scribe = scribeCheck ? state.conversationScribe : undefined;
+  const observer = state.conversationScribe;
+  const scribe = scribeCheck ? observer : undefined;
   const memory = scribeCheck ? state.memoryScribe : undefined;
   const fileChanges = resolveUncheckedFileChanges(attempt);
-  if (!scribe && !memory?.sources && !fileChanges) {
+  if (!observer && !memory?.sources && !fileChanges) {
     return undefined;
   }
   const onAgentToolResult: typeof attempt.onAgentToolResult = (event) => {
-    scribe?.observe(event.toolName, event.result, event.isError);
+    observer?.observe(event.toolName, event.result, event.isError);
     attempt.onAgentToolResult?.(event);
   };
 

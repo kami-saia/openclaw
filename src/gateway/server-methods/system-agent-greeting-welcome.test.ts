@@ -105,8 +105,8 @@ const quickActions = {
 beforeEach(() => {
   sessions = new Map();
   context = {
-    systemAgentSessions: sessions,
     getRuntimeConfig: () => ({}),
+    systemAgentSessions: sessions,
   } as unknown as GatewayRequestContext;
   createdEngines.length = 0;
   transcriptStoreMocks.appendTurn.mockReset();

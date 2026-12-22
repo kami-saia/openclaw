@@ -14,6 +14,7 @@ import {
   GatewayOperatorRoleDefinitionSchema,
   OperatorScopeSchema,
 } from "./zod-schema.gateway-roles.js";
+import { ExecMachineNameSchema } from "./zod-schema.node-host.js";
 import {
   GatewayRemoteConfigSchema,
   ResponsesEndpointUrlFetchShape,
@@ -187,6 +188,7 @@ const GatewayConfigObjectSchema = z
             customPlugins: z.boolean().optional(),
             templates: z.boolean().optional(),
             chatBubbles: z.boolean().optional(),
+            audioRecordings: z.boolean().optional(),
             composerPredictions: z
               .strictObject({
                 enabled: z.boolean().optional(),
@@ -459,6 +461,16 @@ const GatewayConfigObjectSchema = z
       .optional(),
     nodes: z
       .strictObject({
+        ssh: z
+          .record(
+            ExecMachineNameSchema,
+            z.strictObject({
+              host: z.union([z.hostname(), z.ipv4(), z.ipv6()]),
+              user: z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/),
+              port: z.number().int().min(1).max(65535),
+            }),
+          )
+          .optional(),
         browser: z
           .strictObject({
             mode: z.union([z.literal("auto"), z.literal("manual"), z.literal("off")]).optional(),

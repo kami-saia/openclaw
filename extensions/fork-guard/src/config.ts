@@ -40,12 +40,10 @@ export function parseForkGuardConfig(raw: unknown): ForkGuardConfig {
   return {
     enabled: typeof r["enabled"] === "boolean" ? r["enabled"] : DEFAULT_FORK_GUARD_CONFIG.enabled,
     blockedRepos: Array.isArray(r["blockedRepos"])
-      ? // SAFETY: Array.isArray checked; .filter re-narrows every entry to string.
-        (r["blockedRepos"] as string[]).filter((x) => typeof x === "string")
+      ? r["blockedRepos"].filter((x): x is string => typeof x === "string")
       : DEFAULT_FORK_GUARD_CONFIG.blockedRepos,
     blocklist: Array.isArray(r["blocklist"])
-      ? // SAFETY: Array.isArray checked; .filter re-narrows every entry to string.
-        (r["blocklist"] as string[]).filter((x) => typeof x === "string")
+      ? r["blocklist"].filter((x): x is string => typeof x === "string")
       : DEFAULT_FORK_GUARD_CONFIG.blocklist,
     upstreamRemote:
       typeof r["upstreamRemote"] === "string"

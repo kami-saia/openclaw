@@ -642,6 +642,11 @@ export async function prepareGatewayRunBootstrap(params: GatewayRunGuardParams):
       snapshot,
     };
   }
+  if (preparedGatewayRunBootstrap?.snapshot.valid) {
+    initializeGatewayResourceProfile(
+      preparedGatewayRunBootstrap.snapshot.config.gateway?.resources,
+    );
+  }
   return preparedGatewayRunBootstrap !== undefined;
 }
 

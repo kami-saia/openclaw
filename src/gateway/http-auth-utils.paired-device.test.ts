@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { generateKeyPairSync } from "node:crypto";
+import fs from "node:fs/promises";
 import { ServerResponse } from "node:http";
 import { join } from "node:path";
 import { finished } from "node:stream/promises";
@@ -65,8 +65,8 @@ import { linkedClaw } from "./openclaw-id/openclaw-id.test-support.js";
 import { createOpenClawIdService } from "./openclaw-id/service.js";
 import { setOpenClawIdTunnelPrincipalResolver } from "./openclaw-id/tunnel-principal.js";
 import { normalizeOperatorScopeList } from "./operator-scopes.js";
-import { verifyGatewayDeviceToken } from "./person-device-token.js";
 import { devicePeerKey } from "./paired-tunnel/peer-key.js";
+import { verifyGatewayDeviceToken } from "./person-device-token.js";
 import { createRemoteControlUiIngressTestContext } from "./remote-control-ui.test-support.js";
 import {
   AUTH_TOKEN,
@@ -609,7 +609,10 @@ it("honours an HTTP device token over the paired tunnel only from its own device
     expect(await statusOver(otherKey)).toBe(401);
     expect(await statusOver(ownKey)).toBeNull();
     // The same token keeps working on ordinary ingress (direct first, relay fallback).
-    const ordinaryReq = createRequest({ path: "/control-ui-config.json", authorization: `Bearer ${token}` });
+    const ordinaryReq = createRequest({
+      path: "/control-ui-config.json",
+      authorization: `Bearer ${token}`,
+    });
     const ordinaryRes = new ServerResponse(ordinaryReq);
     try {
       const ok = await authorizeControlUiReadRequestOrReply({

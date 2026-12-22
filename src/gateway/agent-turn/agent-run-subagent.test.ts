@@ -240,8 +240,8 @@ it("prepares a follow-up successor without adopting its paused predecessor", asy
   }
 });
 
-const visibleChildSessionKey = "agent:main:dashboard:2aa41a1d-ac1e-46b6-85ad-ce3e2d4a2467";
-const visibleParentSessionKey = "agent:main:dashboard:ee6c5a16-b593-429f-9a1d-4d40894a1347";
+const visibleChildSessionKey = "agent:main:dashboard:11111111-1111-4111-8111-111111111111";
+const visibleParentSessionKey = "agent:main:dashboard:22222222-2222-4222-8222-222222222222";
 const visibleSpawnEntry = {
   sessionId: "visible-child-session",
   updatedAt: 1,
@@ -304,7 +304,7 @@ it("keeps non-human internal_system turns and explicit parent resume/follow-up c
   ).resolves.toEqual({ ...native, adoptParentResume });
 
   const request = followupRequest();
-  request.childSessionKey = visibleChildSessionKey;
+  request.targetSessionKey = visibleChildSessionKey;
   request.requesterSessionKey = visibleParentSessionKey;
   try {
     const prepared = await withFollowupRequest(request, () =>

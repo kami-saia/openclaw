@@ -118,7 +118,7 @@ it("keeps exec approvals writes off the surface of local-only nodes", async () =
   registry.plugins.push(createPluginRecord({ id: "fixture" }));
   registry.nodeHostCommands = [makeCommand("fixture.list", "fixture-catalog", {})];
   plugins.setActivePluginRegistry(registry);
-  vi.mocked(startNodeHostMcpManager).mockResolvedValue(undefined);
+  vi.mocked(startNodeHostMcpManager).mockResolvedValue(undefined as never);
   const prepare = (mode?: "gateway" | "local") =>
     prepareNodeHostRuntime({
       config: {

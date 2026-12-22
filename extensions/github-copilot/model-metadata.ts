@@ -20,6 +20,7 @@ export const GITHUB_COPILOT_CHAT_MANIFEST_CATALOG = {
   models: manifestCatalog.models.filter(
     (model) =>
       !(
+        // SAFETY: bundled manifest JSON; only the optional chat flag is read.
         "inference" in model && (model.inference as { chat?: boolean } | undefined)?.chat === false
       ),
   ),

@@ -103,7 +103,7 @@ describe("projectChildSessionQuestions", () => {
   });
 
   it("keeps a child promoted to a sidebar root", () => {
-    const promoted = { ...visibleChild, createdIndependently: true };
+    const promoted = { ...visibleChild, sidebarRoot: true };
     const asked = prompt("promoted", promoted.key);
     expect(projectChildSessionQuestions(host, parentKey, [promoted], [asked]).prompts).toEqual([
       asked,

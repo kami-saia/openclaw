@@ -22,6 +22,7 @@ import {
   withExistingOpenClawStateSchema,
 } from "../state/openclaw-state-db-schema-policy.js";
 import { resolveOpenClawStateSqlitePath } from "../state/openclaw-state-db.paths.js";
+import { restoreMocksAndEnvs } from "../test-utils/mock-cleanup.js";
 import * as nodeTunnel from "./openclaw-id-transport.js";
 import * as pairedNodeTunnel from "./paired-tunnel-transport.js";
 import {
@@ -122,10 +123,7 @@ function enableSkills() {
 
 describe("runNodeHost", () => {
   beforeEach(resetRunnerTestState);
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
-  });
+  afterEach(restoreMocksAndEnvs);
 
   it("retains managed state admission while an external signal closes the runtime", async () => {
     mocks.useFakeRuntime = true;

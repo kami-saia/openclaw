@@ -20,7 +20,10 @@ import {
   assertSessionPatchCommitAllowed,
   unexpectedPatchError,
 } from "./sessions-patch-errors.js";
-import { prepareSessionPatchSidebarAncestors } from "./sessions-patch-sidebar-ancestors.js";
+import {
+  matchesSidebarParent,
+  prepareSessionPatchSidebarAncestors,
+} from "./sessions-patch-sidebar-ancestors.js";
 import type {
   MutationOutcome,
   MutationTarget,
@@ -70,8 +73,9 @@ export function resolveSessionPatchTargetError(
   const { fullPatch: patch, initialEntry } = target;
   const changed =
     (patch.expectedSessionId !== undefined && entry?.sessionId !== patch.expectedSessionId) ||
-    (patch.expectedCreatedIndependently !== undefined &&
-      (entry?.createdIndependently === true) !== patch.expectedCreatedIndependently) ||
+    (patch.expectedSidebarRoot !== undefined &&
+      (entry?.sidebarRoot === true) !== patch.expectedSidebarRoot) ||
+    !matchesSidebarParent(entry, patch.expectedSidebarParentKey) ||
     (patch.expectedCategory !== undefined &&
       (entry?.category ?? null) !== patch.expectedCategory) ||
     (patch.expectedArchivedAt !== undefined && entry?.archivedAt !== patch.expectedArchivedAt) ||
@@ -239,9 +243,23 @@ export async function prepareSessionPatchTargets(params: {
         };
       }
     }
+    const restoring = new Set(
+      params.prepared
+        .filter(
+          (target) =>
+            target.fullPatch.sidebarRoot === false && target.initialEntry?.sidebarRoot === true,
+        )
+        .map((target) => target.targetAgentId + "\0" + target.canonicalKey),
+    );
     for (const target of params.prepared) {
       const ancestors = target.fullPatch.expectedSidebarAncestors;
-      if (!ancestors?.length || params.outcomes[target.index] !== undefined) {
+      const destination = restoring.has(target.targetAgentId + "\0" + target.canonicalKey)
+        ? null
+        : target.fullPatch.sidebarParentKey?.trim();
+      if (
+        (!ancestors?.length && destination === undefined) ||
+        params.outcomes[target.index] !== undefined
+      ) {
         continue;
       }
       const originalGuard = mutationTargets[target.index]!.commitGuard;
@@ -251,7 +269,9 @@ export async function prepareSessionPatchTargets(params: {
           getCurrentConfig: params.getCurrentConfig,
           key: target.canonicalKey,
           agentId: target.targetAgentId,
-          ancestors,
+          ancestors: ancestors ?? [],
+          destination,
+          restoring,
           assertCallerCurrent: () =>
             assertSessionPatchCommitAllowed({ guards: [originalGuard], archiveTransitions: [] }),
         });

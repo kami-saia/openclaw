@@ -18,6 +18,7 @@ function readSignedFields(signature: ExecApprovalSignatureRelay): SignedFields |
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return null;
   }
+  // SAFETY: non-null, non-array object checked above.
   const p = parsed as Record<string, unknown>;
   if (
     typeof p.approvalId !== "string" ||

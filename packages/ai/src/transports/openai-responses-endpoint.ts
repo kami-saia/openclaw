@@ -1,3 +1,5 @@
+import { isRecord } from "@openclaw/normalization-core/record-coerce";
+
 export function isOfficialOpenAIResponsesBaseUrl(baseUrl: string | undefined): boolean {
   if (!baseUrl) {
     return false;
@@ -49,6 +51,7 @@ function hasResponsesWebSocketCompat(compat: unknown): boolean {
   return (
     typeof compat === "object" &&
     compat !== null &&
+    // SAFETY: non-null object checked above; the field is read as unknown.
     (compat as { supportsResponsesWebSocket?: unknown }).supportsResponsesWebSocket === true
   );
 }
@@ -74,5 +77,19 @@ export function supportsResponsesWebSocketEndpoint(params: ResponsesEndpoint): b
     params.api === "openai-responses" &&
     isTrustedGitHubCopilotResponsesBaseUrl(params.baseUrl) &&
     hasResponsesWebSocketCompat(params.compat)
+  );
+}
+
+export function hasPersistentReasoningRoute(model: {
+  api?: string;
+  baseUrl?: string;
+  params?: Record<string, unknown>;
+}): boolean {
+  const route = model.params?.persistentReasoning;
+  return (
+    isRecord(route) &&
+    route.deadline === "24h" &&
+    route.api === model.api &&
+    route.baseUrl === model.baseUrl
   );
 }

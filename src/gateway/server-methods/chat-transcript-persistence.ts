@@ -33,7 +33,10 @@ import type {
   AssistantDisplayContentBlock,
   AssistantDisplayMediaBySource,
 } from "./chat-assistant-content.js";
-import { buildAssistantDisplayRewrite, splitAssistantMediaText } from "./chat-assistant-display-rewrite.js";
+import {
+  buildAssistantDisplayRewrite,
+  splitAssistantMediaText,
+} from "./chat-assistant-display-rewrite.js";
 import { appendInjectedAssistantMessageToTranscript } from "./chat-transcript-inject.js";
 
 export { buildAssistantDisplayRewrite, splitAssistantMediaText };

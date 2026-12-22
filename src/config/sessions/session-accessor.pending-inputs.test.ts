@@ -1087,7 +1087,7 @@ it("reads retained inputs off-thread and paginates with stable cursors while ano
 it("lets a later run adopt an interrupted unconsumed input instead of refusing it forever", async () => {
   const input = message("aborted-turn");
   const receipt = await stage("aborted-turn", { message: input });
-  receipt.finish("interrupted");
+  receipt.finish("interrupted", "failed");
   await receipt.settled?.();
   await expect(stage("followup-retry", { message: input })).rejects.toThrow(
     "idempotency key conflicts",

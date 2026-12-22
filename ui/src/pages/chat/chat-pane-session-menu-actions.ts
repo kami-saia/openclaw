@@ -7,7 +7,7 @@ import type { GatewaySessionRow } from "../../api/types.ts";
 import { serializeSidebarEntry } from "../../app-navigation.ts";
 import { togglePinnedSession } from "../../app/bootstrap-navigation-preferences.ts";
 import { hasOperatorWriteAccess } from "../../app/operator-access.ts";
-import { resolveSidebarSessionParentKey } from "../../components/app-sidebar-session-parent.ts";
+import { isSidebarSessionChild } from "../../components/app-sidebar-session-parent.ts";
 import type {
   SidebarSessionMutationScope,
   SidebarSessionMutationResult,
@@ -21,7 +21,6 @@ import { openEditor } from "../../lib/editor-links.ts";
 import { collectKnownSessionGroups } from "../../lib/sessions/grouping.ts";
 import {
   areUiSessionKeysEquivalent,
-  isSubagentSessionKey,
   parseAgentSessionKey,
   isPinnableUiSessionRow,
   isNativeCatalogAdoptionSessionKey,
@@ -367,10 +366,11 @@ export async function runHeaderSessionMutation(
         unread: actionRow.unread === true,
         archived: actionRow.archived === true,
         category: actionRow.category,
-        createdIndependently: actionRow.createdIndependently,
-        isChild:
-          !isSubagentSessionKey(actionRow.key) &&
-          Boolean(resolveSidebarSessionParentKey(actionRow, new Set())),
+        sidebarRoot: actionRow.sidebarRoot,
+        sidebarParentKey: actionRow.sidebarParentKey,
+        sidebarParentHidden: actionRow.sidebarParentHidden,
+        updatedAt: actionRow.updatedAt,
+        isChild: isSidebarSessionChild(actionRow, owner.context),
         active: true,
         hasActiveRun: actionRow.hasActiveRun ?? actionRow.status === "running",
         gatewayHasActiveRun: actionRow.hasActiveRun,

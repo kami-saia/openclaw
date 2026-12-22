@@ -34,9 +34,10 @@ function projectTextOnlyMessage(message: unknown): unknown {
   if (!Array.isArray(content)) {
     return message;
   }
-  const kept = content.filter(
-    (part) => !HIDDEN_PART_TYPES.has(String(asOptionalRecord(part)?.type ?? "")),
-  );
+  const kept = content.filter((part) => {
+    const type = asOptionalRecord(part)?.type;
+    return typeof type !== "string" || !HIDDEN_PART_TYPES.has(type);
+  });
   if (kept.length === content.length) {
     return message;
   }
@@ -57,6 +58,7 @@ export function projectChatHistoryTextOnly<T>(messages: readonly T[]): T[] {
   for (const message of messages) {
     const next = projectTextOnlyMessage(message);
     if (next !== undefined) {
+      // SAFETY: the projection only drops content parts from the same message record.
       projected.push(next as T);
     }
   }

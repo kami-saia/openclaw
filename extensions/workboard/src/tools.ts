@@ -500,7 +500,7 @@ export function createWorkboardTools(params: {
         return store.update(id, patch);
       }),
     },
-        ...createWorkboardOrchestrationTools({
+    ...createWorkboardOrchestrationTools({
       store,
       ownerId,
       runId,

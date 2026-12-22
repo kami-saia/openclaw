@@ -186,14 +186,21 @@ describe("outbound delivery namespace ownership", () => {
 
   it("ignores abandoned claimed preparations with an expired lease", () => {
     const base = { enqueuedAt: 1, retryCount: 0, preparationState: "claimed" };
-    seed(PREPARATION_QUEUE, { ...base, id: "released", preparationLeaseExpiresAt: 0 });
-    seed(PREPARATION_QUEUE, {
+    const seedPreparation = (
+      entry: Parameters<typeof seed>[1] & {
+        preparationState: string;
+        preparationOwnerId?: string;
+        preparationLeaseExpiresAt: number;
+      },
+    ) => seed(PREPARATION_QUEUE, entry);
+    seedPreparation({ ...base, id: "released", preparationLeaseExpiresAt: 0 });
+    seedPreparation({
       ...base,
       id: "live",
       preparationOwnerId: "owner",
       preparationLeaseExpiresAt: Date.now() + 60_000,
     });
-    seed(PREPARATION_QUEUE, {
+    seedPreparation({
       ...base,
       id: "started",
       preparationState: "modifiers_started",

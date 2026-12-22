@@ -5,7 +5,7 @@ export type SessionPatchTargetIdentity = Pick<
   SessionsPatchParams,
   | "agentId"
   | "expectedLifecycleRevision"
-  | "expectedCreatedIndependently"
+  | "expectedSidebarRoot"
   | "expectedCategory"
   | "expectedArchived"
   | "expectedSidebarAncestors"

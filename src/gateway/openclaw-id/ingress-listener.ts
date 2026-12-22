@@ -9,6 +9,13 @@ import {
 } from "../../../packages/openclaw-id-protocol/src/index.js";
 import { markGatewayIngressTransport } from "../ingress-attribution.js";
 import { isTunnelApiRequest } from "./tunnel-api.js";
+import { TUNNEL_CHANNEL_ID_HEADER as channelHeader } from "./tunnel-ipc.js";
+import type { OpenClawIdTunnelPrincipal } from "./tunnel-principal.js";
+
+export type ResolveBrowserChannel = (
+  id: number,
+  peer: string,
+) => OpenClawIdTunnelPrincipal | undefined;
 
 export type OpenClawIdIngressListener = {
   socketPath: string;
@@ -33,6 +40,7 @@ export async function startOpenClawIdIngressListener(params: {
   transportKind?: "openclaw-id-tunnel" | "paired-tunnel";
   /** Prefix for log lines; defaults to the OpenClaw ID tunnel. */
   logPrefix?: string;
+  channel?: ResolveBrowserChannel;
 }): Promise<OpenClawIdIngressListener> {
   const transportKind = params.transportKind ?? "openclaw-id-tunnel";
   const logPrefix = params.logPrefix ?? "openclaw-id";
@@ -51,11 +59,31 @@ export async function startOpenClawIdIngressListener(params: {
       params.log.warn(`${logPrefix}: refused an ingress request without a valid proxy token`);
       return undefined;
     }
+    const rawId = req.headers[channelHeader];
+    const channel = params.channel;
+    const id = Number(rawId);
+    if (
+      channel ? !Number.isSafeInteger(id) || id < 1 || String(id) !== rawId : rawId !== undefined
+    ) {
+      return undefined;
+    }
+    const principal = channel?.(id, peerKey);
+    if (channel && principal?.peerKey !== peerKey) {
+      return undefined;
+    }
+    const resolveChannel = channel
+      ? () => (channel(id, peerKey) === principal ? principal : undefined)
+      : undefined;
+    const clientIp = await syntheticPeerAddress(peerKey);
+    if (resolveChannel && !resolveChannel()) {
+      return undefined;
+    }
     stripContractHeaders(req);
     markGatewayIngressTransport(req, {
       kind: transportKind,
       peerKey,
-      clientIp: await syntheticPeerAddress(peerKey),
+      clientIp,
+      ...(resolveChannel ? { resolveChannel } : {}),
     });
     return peerKey;
   };
@@ -109,7 +137,11 @@ export async function startOpenClawIdIngressListener(params: {
 }
 
 function stripContractHeaders(req: IncomingMessage): void {
-  const names = new Set<string>([INGRESS_HEADERS.proxyToken, INGRESS_HEADERS.peerKey]);
+  const names = new Set<string>([
+    INGRESS_HEADERS.proxyToken,
+    INGRESS_HEADERS.peerKey,
+    channelHeader,
+  ]);
   const distinct = req.headersDistinct;
   for (const name of names) {
     delete req.headers[name];

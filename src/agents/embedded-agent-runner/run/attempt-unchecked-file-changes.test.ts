@@ -352,21 +352,46 @@ it("treats a subagent's nested Code Mode patch as a change and the cell itself a
   expect(result.requests).toBe(4);
 });
 
-it("leaves a chat turn with a person waiting untouched", async () => {
+it.each<[string, RunKind]>([
+  ["a person's chat turn", { trigger: "user", terminalReplyExpectation: "result-required" }],
+  [
+    "a background command's completion wake in a chat session",
+    { trigger: "event", inputProvenance: { kind: "internal_system", sourceTool: "exec" } },
+  ],
+  [
+    "a subagent's completion report in its parent chat",
+    {
+      trigger: "event",
+      inputProvenance: { kind: "inter_session", sourceTool: "subagent_announce" },
+    },
+  ],
+])("leaves %s untouched, so the chat never shows a second answer", async (_name, run) => {
   const result = await runScript(
     [
       call("test-1", "exec", { command: "pytest" }),
       call("patch-1", "apply_patch", { input: "patch" }),
       "Fixed and verified.",
     ],
-    { trigger: "user", terminalReplyExpectation: "result-required" },
+    run,
   );
 
   expect(result.notices).toHaveLength(0);
   expect(result.requests).toBe(3);
 });
 
-it("checks a scheduled run whose reply is optional", async () => {
+it.each<[string, RunKind]>([
+  ["a scheduled run whose reply is optional", { trigger: "cron" }],
+  [
+    "a peer session's sessions_send request, whose result returns to the requesting agent",
+    {
+      inputProvenance: {
+        kind: "inter_session",
+        sourceTool: "sessions_send",
+        sourceSessionKey: "agent:main:main",
+      },
+    },
+  ],
+])("checks %s", async (_name, run) => {
   const result = await runScript(
     [
       call("test-1", "exec", { command: "pytest" }),
@@ -374,7 +399,7 @@ it("checks a scheduled run whose reply is optional", async () => {
       "Nightly fix applied and verified.",
       "The nightly fix after the last test run is untested.",
     ],
-    { trigger: "cron" },
+    run,
   );
 
   expect(result.notices).toHaveLength(1);
@@ -433,7 +458,7 @@ it.each(["docs/guide.md", "src/parse.ts"])(
 );
 
 it.each(["docs/notes.md", "src/parse.ts"])(
-  "skips unchecked-file notices when a trusted subagent settle resumes an interactive dashboard or main session (%s)",
+  "skips unchecked-file notices for trusted subagent settles in interactive sessions and user turns in dashboards spawned by main (%s)",
   async (modifiedPath) => {
     for (const run of [
       {
@@ -449,6 +474,13 @@ it.each(["docs/notes.md", "src/parse.ts"])(
         sessionKey: "agent:main:main",
         inputProvenance: { kind: "inter_session" as const, sourceTool: "subagent_settle" },
         trustedInternalHandoff: makeTrustedSettleHandoff("agent:main:main"),
+        terminalReplyExpectation: "result-required" as const,
+      },
+      {
+        sessionKey: "agent:main:dashboard:00000000-0000-4000-8000-000000000004",
+        spawnedBy: "agent:main:main",
+        inputProvenance: { kind: "external_user" as const, sourceChannel: "webchat" },
+        trigger: "user" as const,
         terminalReplyExpectation: "result-required" as const,
       },
     ]) {

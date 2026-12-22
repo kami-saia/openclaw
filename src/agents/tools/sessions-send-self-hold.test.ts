@@ -71,6 +71,7 @@ import {
 import * as delivery from "./sessions-send-tool.delivery.js";
 import * as input from "./sessions-send-tool.input.js";
 import { createSessionsSendTool } from "./sessions-send-tool.js";
+
 async function refuseSelfHeldAdmission(cause: unknown) {
   const error = errorShapeFromError(ErrorCodes.UNAVAILABLE, cause);
   expect(Object.getOwnPropertyDescriptor(error, "cause")).toMatchObject({
@@ -365,6 +366,7 @@ it.each([
               runId: child.runId,
               entry: child,
               complete,
+              detachRequester: vi.fn(async () => {}),
             }),
           ).toBe(handoffState !== "live");
           expect(complete).toHaveBeenCalledTimes(handoffState === "live" ? 0 : 1);
@@ -399,7 +401,6 @@ it.each([
           expect(timeout.mock.calls.at(-1)).toEqual([
             expect.objectContaining({ mode: "resume", timeoutSeconds: 0 }),
             "resume",
-            0, // FORK: executor supplies the default timeout.
           ]);
           expect(effect).toHaveBeenCalledOnce();
           expect(dispatch).toHaveBeenCalledTimes(2);

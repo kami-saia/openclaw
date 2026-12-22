@@ -140,6 +140,7 @@ describe("system.approvers.enroll", () => {
         installedAppsSharingEnabled: false,
         desktopStreamingEnabled: false,
         ephemeral: false,
+        systemRunPty: false,
         pathEnv: "",
         execApprovalsMode,
       }).commands;

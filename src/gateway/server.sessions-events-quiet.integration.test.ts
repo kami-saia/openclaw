@@ -72,6 +72,9 @@ test("sessions.events.quiet filters only the quiet operator socket, keeps contig
     (frame) => frame.event === "chat" && frame.payload?.runId === "quiet-wire-final",
   );
 
+  // Session changes are published asynchronously and can trail the terminal chat frame.
+  const normalSessionChange = onceMessage(normalWs, (frame) => frame.event === "sessions.changed");
+
   // Suppressed chatter (including a real sessions.changed from sessions.patch) + allowed notifications.
   expect(
     await rpcReq(normalWs, "sessions.patch", { key, label: "quiet-mode-label" }),
@@ -99,7 +102,7 @@ test("sessions.events.quiet filters only the quiet operator socket, keeps contig
     message: { role: "assistant", content: "done" },
   });
 
-  await Promise.all([terminalMarker, normalMarker]);
+  await Promise.all([terminalMarker, normalMarker, normalSessionChange]);
   quietLog.stop();
   normalLog.stop();
 

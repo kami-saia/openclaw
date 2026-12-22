@@ -33,7 +33,7 @@ export type TeamScaleLiveEvent = {
   sessionMutation?: TeamScaleSessionMutation;
 };
 
-export type TeamScaleSidebarListInventory = {
+type TeamScaleSidebarListInventory = {
   rows: GatewaySessionRow[];
   viewerProfileId: string;
   now: number;
@@ -55,7 +55,7 @@ function sessionEntryPair(row: GatewaySessionRow): SessionEntryPair {
       pinnedAt: row.pinned ? row.pinnedAt : undefined,
       spawnedBy: row.spawnedBy,
       parentSessionKey: row.parentSessionKey,
-      createdIndependently: row.createdIndependently,
+      sidebarRoot: row.sidebarRoot,
     },
   ];
 }

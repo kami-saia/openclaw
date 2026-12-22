@@ -589,8 +589,7 @@ it("settles a source whose durable pending input refuses it instead of replaying
       "Pending input idempotency key conflicts with the accepted input",
     );
   });
-  const typing = createTypingController({});
-  const runner = createFollowupRunner({ typing, typingMode: "never", defaultModel: "gpt-test" });
+  const runner = createFollowupRunner({ typingMode: "never", defaultModel: "gpt-test" });
   try {
     scheduleFollowupDrain(key, runner);
     await source.controllerInput!.settlement.promise;
@@ -603,7 +602,6 @@ it("settles a source whose durable pending input refuses it instead of replaying
     for (const operation of operations) {
       operation.complete();
     }
-    clearFollowupQueue(key);
-    typing.cleanup();
+    clearFollowupQueue(key, "reset");
   }
 });

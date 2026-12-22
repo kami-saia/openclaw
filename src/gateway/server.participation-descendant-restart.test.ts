@@ -194,7 +194,7 @@ for (const gate of ["approval", "restart"] as const) {
             },
           },
         });
-        expect(entry?.createdIndependently).not.toBe(true);
+        expect(entry?.sidebarRoot).not.toBe(true);
         expect(childRun()).toMatchObject({
           requiresCompletionAuthority: true,
           requesterSettleWake: { requesterYieldBatch: true },

@@ -7,7 +7,10 @@ import {
   getRuntimeConfigCapture,
 } from "./runtime-config-capture-state.js";
 import { getRuntimeConfigSnapshot, getRuntimeConfigSourceSnapshot } from "./runtime-snapshot.js";
-import { projectRuntimeChangesOntoSource } from "./source-value-projection.js";
+import {
+  projectRuntimeChangesOntoSource,
+  projectSetupConfigChanges,
+} from "./source-value-projection.js";
 import type { OpenClawConfig } from "./types.js";
 
 const immutableCaptures = new WeakMap<OpenClawConfig, OpenClawConfig>();
@@ -49,9 +52,7 @@ export function projectConfigOntoRuntimeSourceSnapshot(config: OpenClawConfig): 
   if (config === runtimeConfigSnapshot) {
     return runtimeConfigSourceSnapshot;
   }
-  // SAFETY: snapshot is a non-null config object; widened only for key enumeration.
   const runtime = runtimeConfigSnapshot as Record<string, unknown>;
-  // SAFETY: config is a non-null config object; widened only for hasOwn/key reads.
   const candidate = config as Record<string, unknown>;
   for (const key of Object.keys(runtime)) {
     if (!Object.hasOwn(candidate, key)) {
@@ -67,12 +68,7 @@ export function projectConfigOntoRuntimeSourceSnapshot(config: OpenClawConfig): 
       return config;
     }
   }
-  return projectRuntimeChangesOntoSource(
-    runtimeConfigSourceSnapshot,
-    runtimeConfigSnapshot,
-    config,
-    // SAFETY: projection preserves the source snapshot shape verified key-by-key above.
-  ) as OpenClawConfig;
+  return projectSetupConfigChanges(runtimeConfigSourceSnapshot, runtimeConfigSnapshot, config);
 }
 
 export function projectLegacyRuntimeConfigWrite(
@@ -87,6 +83,5 @@ export function projectLegacyRuntimeConfigWrite(
     projectRuntimeChangesOntoSource(sourceSnapshot, runtimeSnapshot, config, {
       pruneUnauthoredDeletions: true,
     }),
-    // SAFETY: projection of a config onto a config snapshot; empty object is a valid config.
   ) ?? {}) as OpenClawConfig;
 }

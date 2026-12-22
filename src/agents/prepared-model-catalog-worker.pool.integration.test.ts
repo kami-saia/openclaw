@@ -17,6 +17,7 @@ import {
   prepareRemoteModelCatalogStartupSnapshot,
 } from "../model-catalog/remote-overlay.js";
 import { setRemoteModelCatalogOverlaySourcesForTest } from "../model-catalog/remote-overlay.test-support.js";
+import type { RemoteModelCatalogStoreRow } from "../model-catalog/remote-store.read.worker.js";
 import { getPluginMetadataSnapshotCache, retirePluginCache } from "../plugins/plugin-cache.js";
 import * as providerRuntime from "../plugins/provider-runtime.js";
 import { createDeferredCore } from "../shared/deferred.js";
@@ -203,6 +204,7 @@ describe("Gateway catalog worker pool", () => {
   it.skipIf(Boolean(process.versions.bun))(
     "removes live nested worker routes on catalog retirement",
     async () => {
+      vi.stubEnv("ESBUILD_WORKER_THREADS", "0");
       const probe = installCatalogWorkerProbe(`
       const { getEnvironmentData, setEnvironmentData, threadId, workerData, isInternalThread } = require("node:worker_threads");
       if (!isInternalThread) {
@@ -302,7 +304,7 @@ describe("Gateway catalog worker pool", () => {
       });
       try {
         await refresh();
-        expect(process.env[envKey]).toBe(value);
+        expect(process.env[envKey]).toBeUndefined();
       } finally {
         restore();
       }
@@ -1277,7 +1279,13 @@ describe("Gateway catalog worker pool", () => {
     it("completes remote catalog adoption as first caller after lean idle retirement without self-invalidation", async () => {
       stubGatewayProfile("lean");
       const sourceUrl = "https://catalog.openclaw.ai/models/v2/catalog.json";
-      const makeBundle = (generatedAt: number) => ({
+      const makeBundle = (generatedAt: number): RemoteModelCatalogStoreRow => ({
+        id: 1,
+        generated_at: generatedAt,
+        min_version: null,
+        etag: null,
+        last_modified: null,
+        checked_at: generatedAt,
         source_url: sourceUrl,
         bundle_json: JSON.stringify({
           schemaVersion: 1,
@@ -1342,7 +1350,13 @@ describe("Gateway catalog worker pool", () => {
     }) => {
       stubGatewayProfile("lean");
       const sourceUrl = "https://catalog.openclaw.ai/models/v2/catalog.json";
-      const makeBundle = (generatedAt: number) => ({
+      const makeBundle = (generatedAt: number): RemoteModelCatalogStoreRow => ({
+        id: 1,
+        generated_at: generatedAt,
+        min_version: null,
+        etag: null,
+        last_modified: null,
+        checked_at: generatedAt,
         source_url: sourceUrl,
         bundle_json: JSON.stringify({
           schemaVersion: 1,
@@ -1473,7 +1487,7 @@ describe("Gateway catalog worker pool", () => {
             expect(getPreparedModelFullCatalogAuth(published!)).toBeDefined();
             const postWakeScopes = captureSpy.mock.calls
               .slice(preReleaseCallCount)
-              .map(([callParams]) => callParams.providerRefs);
+              .map(([callParams]) => Array.from(callParams.providerRefs ?? []));
             expect(postWakeScopes.some((refs) => refs.includes(PROVIDER_ID))).toBe(true);
             expect(postWakeScopes.some((refs) => refs.includes("other-disjoint-provider"))).toBe(
               true,

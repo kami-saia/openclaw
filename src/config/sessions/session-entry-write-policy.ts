@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
 import { getChildLogger } from "../../logging/logger.js";
-import { isSubagentSessionKey } from "../../routing/session-key.js";
 import { isIncognitoSessionKey } from "../../shared/incognito-session-key.js";
 import { preserveSessionDelegationConstraints } from "./session-entry-lineage.js";
 import { preserveCreationStamp } from "./session-entry-provenance.js";
@@ -15,7 +14,6 @@ export function applySessionEntryWritePolicy(
   options: {
     allowStoredAliases?: boolean;
     providerReviewMutation?: boolean;
-    independenceMutation?: boolean;
     shellCallMutation?: boolean;
     authoringPresentationMutation?: boolean;
     profileInvolvement?: SessionEntry["profileInvolvement"];
@@ -117,15 +115,6 @@ export function applySessionEntryWritePolicy(
   }
   if (!options.allowStoredAliases || canonicalPreviousEntry?.sandbox === "required") {
     normalizedEntry = preserveCreationStamp(normalizedEntry, canonicalPreviousEntry);
-  }
-  if (
-    options.independenceMutation &&
-    initialEntry.createdIndependently === true &&
-    !isSubagentSessionKey(sessionKey) &&
-    !isIncognitoSessionKey(sessionKey)
-  ) {
-    // Legacy migration only adds the stamp; nothing clears it once set.
-    normalizedEntry = { ...normalizedEntry, createdIndependently: true };
   }
   if (isIncognitoSessionKey(sessionKey) && normalizedEntry.createdAt === undefined) {
     normalizedEntry = {

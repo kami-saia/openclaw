@@ -67,7 +67,15 @@ beforeEach(() => {
       auth: { mode: "token", token: "synthetic" },
     },
   });
+  // Both commands call device.pair.setupCode, so one reply carries both credential shapes.
   mocks.callGateway.mockResolvedValue({
+    setupId: "synthetic-setup",
+    setupCode,
+    gatewayUrl: "ws://127.0.0.1:18789",
+    auth: "token",
+    urlSource: "gateway.bind=custom",
+    access: "full",
+    expiresAtMs: 123,
     joinUrl,
     command: `npx openclaw connect ${joinUrl}`,
     serviceCommand: `openclaw connect ${joinUrl} --service`,

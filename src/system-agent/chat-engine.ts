@@ -81,11 +81,13 @@ export { SystemAgentWizardAnswerError } from "./chat-wizard-host.js";
 
 export type SystemAgentChatTurnOptions = {
   uiContext?: SystemAgentChatParams["context"];
+  askWorker?: (message: string) => Promise<string>;
 };
 
 export type SystemAgentChatEngineOptions = fork.SystemAgentChatEngineForkOptions & {
   readonly verifiedInference?: SystemAgentVerifiedInferenceBinding;
   prepareInference?: () => Promise<SystemAgentVerifiedInferenceBinding>;
+  disposeWorkerSession?: () => Promise<void>;
   yes?: boolean;
   deps?: SystemAgentCommandDeps;
   runAgentTurn?: SystemAgentTurnRunner;
@@ -118,7 +120,7 @@ export class SystemAgentChatEngine {
 
   constructor(private readonly options: SystemAgentChatEngineOptions) {
     const binding = options?.verifiedInference;
-    if (!binding && !options?.prepareInference) {
+    if (!binding && !options?.prepareInference && !options?.disposeWorkerSession) {
       throw new SystemAgentInferenceUnavailableError("conversation");
     }
     if (binding) {
@@ -211,9 +213,13 @@ export class SystemAgentChatEngine {
   }
 
   async dispose(): Promise<void> {
-    this.wizard.dispose();
-    if (this.inference) {
-      await cleanupSystemAgentSession(this.inference.session);
+    try {
+      this.wizard.dispose();
+      if (this.inference) {
+        await cleanupSystemAgentSession(this.inference.session);
+      }
+    } finally {
+      await this.options.disposeWorkerSession?.();
     }
   }
 
@@ -238,7 +244,7 @@ export class SystemAgentChatEngine {
         !this.wizard.active &&
         this.options.operatorApprovalOnly &&
         this.getPendingOperatorProposal();
-      if (!exactConfig && !delegatedApprovalPending) {
+      if (!exactConfig && !delegatedApprovalPending && !options?.askWorker) {
         await this.requireVerifiedInference();
       }
       const sensitiveTurn = this.wizard.sensitiveInputPending;
@@ -428,7 +434,7 @@ export class SystemAgentChatEngine {
         : await this.runOperation(configCommand, true);
     }
     const typed = parseSystemAgentOperation(text);
-    if (isSystemAgentNavigationOperation(typed)) {
+    if (!options?.askWorker && isSystemAgentNavigationOperation(typed)) {
       return await this.runOperation(typed);
     }
 
@@ -453,9 +459,9 @@ export class SystemAgentChatEngine {
         };
       }
     }
-    if (intent === "decline") {
-      this.inferenceRuntime.session.proposalRef.current = undefined;
-      this.inferenceRuntime.session.proposalRef.operation = undefined;
+    if (options?.askWorker) {
+      const question = formatSystemAgentTurnInput(text, null, undefined, options.uiContext);
+      return { text: await options.askWorker(question), action: "none" };
     }
     // FORK: intent is already "other" whenever the approval-only gate holds.
     return await this.resolveAssistantTurn(

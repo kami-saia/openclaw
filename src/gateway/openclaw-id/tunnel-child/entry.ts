@@ -12,6 +12,7 @@ import {
 } from "../tunnel-ipc.js";
 import { RelayAccessBridgeClient, relayAccessBindOptions } from "./access-bridge.js";
 import { loadIrohBinding, type IrohBinding, type IrohEndpoint } from "./addon.js";
+import { createBrowserChannelBridge } from "./browser-channel.js";
 import {
   ed25519PublicKeyHex,
   KeyFileRefusedError,
@@ -21,7 +22,7 @@ import {
   logFingerprint,
 } from "./keyfile.js";
 import { nextRelayState, type RelayState } from "./relay-state.js";
-import { IngressServer, TUNNEL_ALPN_BYTES } from "./server.js";
+import { BROWSER_CHANNEL_ALPN_BYTES, IngressServer, TUNNEL_ALPN_BYTES } from "./server.js";
 
 function log(message: string): void {
   process.stdout.write(`${message}\n`);
@@ -78,6 +79,17 @@ async function serve(
   start: TunnelStartMessage,
   takeOver: (handle: (message: GatewayToTunnelMessage) => void) => void,
 ) {
+  const browserChannel: unknown = start.browserChannel;
+  if (browserChannel !== undefined && browserChannel !== true) {
+    throw new Error("Invalid browser channel mode");
+  }
+  const bridge = start.browserChannel
+    ? createBrowserChannelBridge((message) => {
+        if (process.connected) {
+          send(message);
+        }
+      })
+    : undefined;
   let loaded: Awaited<ReturnType<typeof loadEndpointKey>>;
   try {
     loaded = await loadEndpointKey(start);
@@ -101,7 +113,7 @@ async function serve(
       secretKey: key,
       relayUrl: start.relayUrl,
       ...(start.relayUrls ? { relayUrls: start.relayUrls } : {}),
-      alpns: [TUNNEL_ALPN_BYTES],
+      alpns: [bridge ? BROWSER_CHANNEL_ALPN_BYTES : TUNNEL_ALPN_BYTES],
       ...(start.bindAddr ? { bindAddr: start.bindAddr } : {}),
       ...relayAccessBindOptions(start.relayAccessBridge),
     });
@@ -115,6 +127,7 @@ async function serve(
   }
   const server = new IngressServer({
     endpoint,
+    answerBrowserChannel: bridge?.answerBrowserChannel,
     target: { socketPath: start.ingress.socketPath },
     proxyToken: start.ingress.proxyToken,
     forwardedProto: start.forwardedProto,
@@ -154,6 +167,12 @@ async function serve(
   const handle = (message: GatewayToTunnelMessage) => {
     if (message.type === "membership") {
       server.setMembership(message.admitted);
+    } else if (
+      message.type === "channel-accepted" ||
+      message.type === "channel-refused" ||
+      message.type === "channel-challenge"
+    ) {
+      bridge?.receive(message);
     } else if (message.type === "ping") {
       send({ type: "pong", id: message.id, rssBytes: process.memoryUsage.rss() });
     }

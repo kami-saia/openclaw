@@ -203,8 +203,11 @@ async function prepareSessionPatchArchive(
     expected: params.target.initialEntry,
     fields: [
       ...archivePolicyFields,
-      ...(params.target.fullPatch.expectedCreatedIndependently !== undefined
-        ? ["createdIndependently" as const]
+      ...(params.target.fullPatch.expectedSidebarRoot !== undefined
+        ? ["sidebarRoot" as const]
+        : []),
+      ...(params.target.fullPatch.expectedSidebarParentKey !== undefined
+        ? ["$sidebarParentKey" as const]
         : []),
       ...(params.target.fullPatch.expectedCategory !== undefined ? ["category" as const] : []),
     ],
@@ -322,6 +325,7 @@ async function prepareSessionPatchArchiveFromSource(
     cfg,
     context: params.context,
     entry: preview.entry,
+    previousEntry: entry,
     key: target.key,
     patch: target.fullPatch,
     sessionKey: canonicalKey,

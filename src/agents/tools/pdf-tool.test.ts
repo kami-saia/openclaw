@@ -250,7 +250,6 @@ it("selects later pages and reports partial extraction to both models", async ()
     expect.objectContaining({ pageNumbers: [21, 22], maxPages: 2, password: " secret " }),
   );
   const notice = "[Partial document: requested page selection limited to 2 pages.]";
-  expect(contextText()).toContain(notice);
   expect(contextText()).toContain(`${notice}\n`);
   expect(contextText()).not.toContain("EXTERNAL_UNTRUSTED_CONTENT");
   expect(result.content).toEqual(textContent(`${notice}\nfallback summary`));
@@ -645,7 +644,7 @@ it("routes Copilot /responses PDFs natively with canonicalized runtime headers a
       maxTokens: 128000,
     },
     authStorage: { setRuntimeApiKey: vi.fn() } as never,
-    modelRegistry: createPdfModelRegistry() as never,
+    modelRegistry: createPdfModelRegistry(() => undefined) as never,
     logicalRef: { provider: "github-copilot", model: "gpt-6.3-astra" },
   } as never);
   vi.spyOn(providerRuntime, "wrapProviderSimpleCompletionStreamFn").mockImplementation((({
@@ -726,7 +725,7 @@ it("routes Copilot /responses PDFs natively with canonicalized runtime headers a
       maxTokens: 65536,
     },
     authStorage: { setRuntimeApiKey: vi.fn() } as never,
-    modelRegistry: createPdfModelRegistry() as never,
+    modelRegistry: createPdfModelRegistry(() => undefined) as never,
     logicalRef: { provider: "github-copilot", model: "gemini-4-neon" },
   } as never);
   await tool({ config: pdfConfig("github-copilot/gemini-4-neon") }).execute("t4", {

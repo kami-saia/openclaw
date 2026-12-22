@@ -43,8 +43,7 @@ const SessionsPatchMutationProperties = {
   archived: Type.Optional(Type.Boolean()),
   requestArchiveUndo: Type.Optional(Type.Literal(true)),
   pinned: Type.Optional(Type.Boolean()),
-  /** One-way migration for legacy sessions created before sessions_create stamped independence. */
-  createdIndependently: Type.Optional(Type.Literal(true)),
+  sidebarRoot: Type.Optional(Type.Boolean()),
   snoozedUntil: Type.Optional(
     Type.Union([Type.Integer({ minimum: 1 }), Type.Null()], {
       description:
@@ -94,18 +93,26 @@ const SessionsPatchMutationProperties = {
   ),
 };
 
+const ExpectedSidebarParent = Type.Optional(
+  Type.Union([
+    NonEmptyString,
+    Type.Null(),
+    closedObject({ hiddenAt: Type.Number({ minimum: 0 }) }),
+  ]),
+);
+
 const SessionSidebarAncestorExpectationSchema = closedObject({
   key: NonEmptyString,
   agentId: Type.Optional(NonEmptyString),
   expectedSessionId: NonEmptyString,
-  expectedCreatedIndependently: Type.Boolean(),
+  expectedSidebarRoot: Type.Boolean(),
+  expectedSidebarParentKey: ExpectedSidebarParent,
   expectedCategory: Type.Union([SessionLabelString, Type.Null()]),
 });
 
 const SessionOrganizationExpectations = {
-  /** False also matches an absent independence flag. */
-  expectedCreatedIndependently: Type.Optional(Type.Boolean()),
-  /** Null asserts no organization bucket. */
+  expectedSidebarRoot: Type.Optional(Type.Boolean()),
+  expectedSidebarParentKey: ExpectedSidebarParent,
   expectedCategory: Type.Optional(Type.Union([SessionLabelString, Type.Null()])),
   expectedArchived: Type.Optional(Type.Boolean()),
   expectedSidebarAncestors: Type.Optional(
@@ -123,6 +130,7 @@ export const SessionPermissionNarrowingPatchFields = [
 ] as const satisfies readonly (keyof Static<typeof SessionsPatchParamsSchema>)[];
 
 export const SessionsPatchParamsSchema = closedObject({
+  sidebarParentKey: Type.Optional(NonEmptyString),
   key: NonEmptyString,
   agentId: Type.Optional(NonEmptyString),
   archiveUndoToken: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),

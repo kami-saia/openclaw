@@ -1,3 +1,4 @@
+import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import { withOwnedSessionTranscriptWrites } from "../../../config/sessions/transcript-write-context.js";
 import type { ContextEngine } from "../../../context-engine/types.js";
 import { settleCurrentReadPreparations } from "../../../shared/current-read-authority.js";
@@ -12,11 +13,12 @@ import { createCacheTrace } from "../../cache-trace.js";
 import { bindCodeModeSessionStore } from "../../code-mode-session-store.js";
 import { DEFAULT_CONTEXT_TOKENS } from "../../defaults.js";
 import { getOpenClawSystemUpdateKind } from "../../internal-runtime-context.js";
+import { MODEL_WITHOUT_TOOLS_SURFACE } from "../../model-tool-support.js";
 import type { AgentSession, SessionManager } from "../../sessions/index.js";
 import { withSessionManagerAppend } from "../../sessions/session-manager-append-admission.js";
 import {
+  sessionManagerReadPromptHistory,
   sessionManagerReadToolResultProjectionEntries,
-  sessionManagerReadTranscriptBranch,
 } from "../../sessions/session-manager-view-types.js";
 import {
   readToolUsageRankingSnapshot,
@@ -47,7 +49,7 @@ import {
   resolveSessionSystemPromptSeries,
   retireSessionSystemPrompt,
 } from "../session-prompt-state.js";
-import { retireUserRowPromptUpdates } from "../session-prompt-update.js";
+import { retirePromptUpdates } from "../session-prompt-update.js";
 import { restoreCacheTtlToolResultProjections } from "../tool-result-truncation.js";
 import type { prepareEmbeddedAttemptBundleTools } from "./attempt-bundle-tools.js";
 import type { SystemPromptUpdatePreparation } from "./attempt-permission-prompt.js";
@@ -69,6 +71,7 @@ import type { prepareEmbeddedAttemptToolCatalog } from "./attempt-tool-catalog.j
 import type { prepareEmbeddedAttemptToolBase } from "./attempt-tool-prepare.js";
 import { resolveAttemptTrajectorySessionFile } from "./attempt-transcript-helpers.js";
 import type { prepareEmbeddedAttemptTranscriptLifecycle } from "./attempt-transcript-lifecycle-prepare.js";
+import { resolveAttemptTranscriptPolicy } from "./attempt-transcript-policy.js";
 import type { EmbeddedRunAttemptInternalParams } from "./internal-params.js";
 import { selectSessionToolPolicyDigest } from "./participation-tool-series.js";
 import { measureEmbeddedAgentPreparation } from "./preparation-timing.js";
@@ -96,8 +99,10 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
   toolCatalog: Awaited<ReturnType<typeof prepareEmbeddedAttemptToolCatalog>>;
   bundleTools: Awaited<ReturnType<typeof prepareEmbeddedAttemptBundleTools>>;
   prepareSystemPrompt: (
-    getUsageRanking: () => ToolUsageRankingSnapshot | undefined,
-    readTurnInstructionReferenceSupport: () => Promise<boolean | undefined>,
+    promptInputs: Pick<
+      Parameters<typeof prepareEmbeddedAttemptSystemPrompt>[0],
+      "getUsageRanking" | "supportsTurnInstructionReferences" | "toolUsageRankingReady"
+    >,
   ) => Promise<Awaited<ReturnType<typeof prepareEmbeddedAttemptSystemPrompt>>>;
   sessionLock: Awaited<ReturnType<typeof prepareEmbeddedAttemptTranscriptLifecycle>>;
   runAbortSignal: AbortSignal;
@@ -140,6 +145,17 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
     toolSearchProfileDefaults,
     toolSearchRuntimeConfig,
   } = toolBase;
+  const transcriptPolicy = resolveAttemptTranscriptPolicy({
+    runtimePlan: attempt.runtimePlan,
+    runtimePlanModelContext: {
+      workspaceDir: effectiveWorkspace,
+      modelApi: attempt.model.api,
+      model: attempt.model,
+    },
+    provider: attempt.provider,
+    modelId: attempt.modelId,
+    config: attempt.config,
+  });
   const sessionPreparation = {
     attempt,
     assertCurrent: () => {
@@ -155,20 +171,33 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
   };
   const usesSystemPromptSeries =
     !input.isRawModelRun && attempt.operation !== "settled-tool-finalization";
-  const toolSurface = codeModeControlsEnabledForRun
-    ? "code-mode"
-    : toolBase.toolSearchControlsEnabledForRun
-      ? toolSearchConfig.mode
-      : "direct";
+  // A model withdrawing tool support invalidates both the instructions and the
+  // saved tool schemas. Narrower execution permissions alone keep their pin.
+  const toolSurface = !toolBase.toolsEnabled
+    ? MODEL_WITHOUT_TOOLS_SURFACE
+    : codeModeControlsEnabledForRun
+      ? "code-mode"
+      : toolBase.toolSearchControlsEnabledForRun
+        ? toolSearchConfig.mode
+        : "direct";
   const offersProjectMove = effectiveTools.some((tool) => tool.name === "session_project");
+  // A saved coordinator chat may still list sessions_send without revisionOf.
+  const offersWorkerRevision = uncompactedEffectiveTools.some(
+    (tool) =>
+      tool.name === "sessions_send" &&
+      "properties" in tool.parameters &&
+      isRecord(tool.parameters.properties) &&
+      Object.hasOwn(tool.parameters.properties, "revisionOf"),
+  );
   const promptRouteKey = buildSystemPromptRouteKey({
     provider: attempt.provider,
     model: attempt.modelId,
+    wireModel: attempt.model.id,
     api: attempt.model.api,
     baseUrl: attempt.model.baseUrl,
     personalProfile: attempt.sessionUserProfileId,
     harness: attempt.agentHarnessRuntimeOverride ?? attempt.agentHarnessId ?? "openclaw",
-    surface: offersProjectMove ? `${toolSurface}:project-move` : toolSurface,
+    surface: `${toolSurface}${offersProjectMove ? ":project-move" : ""}${offersWorkerRevision ? ":worker-review" : ""}`,
   });
   const rankingEnabled =
     usesSystemPromptSeries &&
@@ -193,8 +222,7 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
     usageRanking = await prepareSessionToolUsageRanking({
       state: sessionPromptState,
       routeKey: promptRouteKey,
-      entries: sessionManager[sessionManagerReadTranscriptBranch](),
-      historyBoundaryCount: sessionManager.getBoundaryCount(),
+      ...sessionManager[sessionManagerReadPromptHistory](),
       enabled: rankingEnabled,
       catalogIds: toolSearchCatalogRef?.current?.entries.map((entry) => entry.id) ?? [],
       inherited: inheritedRanking,
@@ -234,6 +262,8 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
     () =>
       prepareEmbeddedAttemptSessionManager({
         ...sessionPreparation,
+        recordPrepWait: input.setup.recordPrepWait,
+        transcriptPolicy,
         sessionTarget: sessionLock.ownedTranscriptWriteContext.sessionTarget,
         runAbortSignal,
         onSessionManagerCreated: (manager) => {
@@ -255,19 +285,21 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
     const promptStateLease = retainEmbeddedSessionPromptState(attempt.sessionId);
     resources.promptStateLease = promptStateLease;
     const sessionPromptState = promptStateLease.state;
+    const rankingStartedAt = Date.now();
     await prepareUsageRanking(prepared.sessionManager, sessionPromptState);
+    input.setup.recordPrepWait?.("history.usage-ranking", rankingStartedAt);
     return { prepared, sessionPromptState };
   });
   const [{ prepared: preparedSessionManager, sessionPromptState }, systemPrompt] =
     await settleCurrentReadPreparations([
       history,
-      input.prepareSystemPrompt(
-        () => usageRanking,
-        async () => (await history).prepared.transcriptPolicy.supportsTurnInstructionReferences,
-      ),
+      input.prepareSystemPrompt({
+        getUsageRanking: () => usageRanking,
+        supportsTurnInstructionReferences: transcriptPolicy.supportsTurnInstructionReferences,
+        toolUsageRankingReady: usesSystemPromptSeries ? history : undefined,
+      }),
     ] as const);
-  const { isOpenAIResponsesApi, preparedUserTurnMessage, sessionManager, transcriptPolicy } =
-    preparedSessionManager;
+  const { isOpenAIResponsesApi, preparedUserTurnMessage, sessionManager } = preparedSessionManager;
   const { systemPromptReport } = systemPrompt;
   let systemPromptText = systemPrompt.systemPromptText;
   const retireSystemPromptUpdates = () =>
@@ -286,8 +318,7 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
   const promptSeriesInput = () => ({
     state: sessionPromptState,
     routeKey: promptRouteKey,
-    entries: sessionManager[sessionManagerReadTranscriptBranch](),
-    historyBoundaryCount: sessionManager.getBoundaryCount(),
+    ...sessionManager[sessionManagerReadPromptHistory](),
     requesterMcpListingKey: input.bundleTools.requesterMcpListingKey,
   });
   const toolPolicyDigest = selectSessionToolPolicyDigest(
@@ -347,7 +378,6 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
           if (forkPin) {
             return {
               systemPrompt: forkPin.prefix,
-              update: undefined,
               restart: false,
               seriesStatus: "pinned" as const,
               commit: () => {},
@@ -374,7 +404,7 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
           const prepared = prepareSessionSystemPrompt({
             ...series,
             systemPrompt: freshSystemPrompt,
-            permissionNotice,
+            permissionNotice: permissionNotice ?? systemPrompt.permissionNotice,
           });
           if (prepared.restart || state.systemPromptSeries === undefined) {
             state.systemPromptSeries = prepared.seriesStatus;
@@ -391,9 +421,8 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
               .filter(isPromptUpdate).length;
           }
           if (resources.session) {
-            resources.session.agent.state.messages = retireUserRowPromptUpdates(
+            resources.session.agent.state.messages = retirePromptUpdates(
               resources.session.agent.state.messages,
-              series.entries,
               prepared.restart,
             );
           }
@@ -413,6 +442,7 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
         const pinned = prepareSessionToolSurface({
           ...toolScope(),
           tools,
+          sessionToolDenylist: toolBase.runtimeCapabilityProfile.policy.sessionToolDenylist,
           legacyRefusalAliases: input.toolCatalog.legacyRefusalAliases,
           clientTools,
           sessionId: attempt.sessionId,
@@ -473,6 +503,7 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
             },
             onSystemPromptChanged: (nextSystemPrompt) => {
               state.systemPromptText = nextSystemPrompt;
+              systemPrompt.recordPublishedSystemPrompt?.(nextSystemPrompt);
             },
             runAbortSignal,
             transcriptLifecycle: sessionLock.transcriptLifecycle,
@@ -504,7 +535,11 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
       setActiveSessionSystemPrompt((await renderAttemptSystemPrompt()).systemPrompt);
     }
   }
+  const runtimePersistenceStartedAt = Date.now();
   await attempt.userTurnTranscriptRecorder?.waitForRuntimePersistence();
+  if (attempt.userTurnTranscriptRecorder) {
+    input.setup.recordPrepWait?.("stream-setup.user-turn-persistence", runtimePersistenceStartedAt);
+  }
   const boundary = await measureEmbeddedAgentPreparation(
     "attempt.history-boundary",
     () =>
@@ -518,6 +553,7 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
           attempt,
           ...preparedSessionManager.userMessageBoundary,
           isRawModelRun: input.isRawModelRun,
+          recordPrepWait: input.setup.recordPrepWait,
           sessionManager,
           setActiveSessionSystemPrompt,
         }),
@@ -565,10 +601,12 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
     onCurrentTurnImageFailure: recordCurrentTurnImageFailure,
     getPromptCacheRetention: () => transport.effectivePromptCacheRetention,
     getServerToolClearingEnabled: () => transport.serverToolClearingEnabled,
+    getSupportsNativeAudio: () => transport.supportsNativeAudio,
     toolResultPromptProjectionState,
     getSystemPrompt: () => state.systemPromptText,
     isOpenAIResponsesApi,
     repairToolUseResultPairing: transcriptPolicy.repairToolUseResultPairing,
+    resolveActiveContextEnginePluginId: input.resolveActiveContextEnginePluginId,
     sessionManager,
     settingsManager,
     sandbox,
@@ -734,6 +772,7 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
 
   return {
     systemPrompt,
+    ...(prepareSystemPromptUpdate && forkPin ? { pinnedSystemPrompt: forkPin.prefix } : {}),
     agentSession: preparedAgentSession,
     anthropicPayloadLogger,
     boundary,

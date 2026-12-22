@@ -21,6 +21,7 @@ function fixture(
   const close = vi.fn();
   const conn: Connection = {
     remoteId: () => "aa".repeat(32),
+    tlsExporterBinding: vi.fn(),
     openBi: vi.fn(),
     acceptBi: vi.fn(),
     setMaxConcurrentBiStreams: vi.fn(),
@@ -153,6 +154,7 @@ test("activity-gated paired tunnel suppresses probes during 30s ticks and rotate
       closed: () => onClosed,
       pathKind: () => "relay",
       rttMs: () => 5,
+      tlsExporterBinding: vi.fn(),
     }) satisfies Connection;
   const conn1 = makeConn(
     new Promise((r) => {
@@ -232,6 +234,7 @@ test("activity-gated probe preserves current connection if activity resumes whil
       closed: () => new Promise<Awaited<ReturnType<Connection["closed"]>>>(() => {}),
       pathKind: () => "relay",
       rttMs: () => 5,
+      tlsExporterBinding: vi.fn(),
     }) satisfies Connection;
   const conn1 = makeConn();
   const conn2 = makeConn();

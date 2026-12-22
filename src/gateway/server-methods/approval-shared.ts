@@ -17,11 +17,12 @@ import type { PluginApprovalRequestPayload } from "../../infra/plugin-approvals.
 import { createDeferredCore } from "../../shared/deferred.js";
 import { prepareApprovalChannelCustody } from "../approval-channel-custody.js";
 import type { ExecApprovalManager, ExecApprovalRecord } from "../exec-approval-manager.js";
-import type { ExecApprovalSignatureRelay } from "../exec-approval-signature-relay.js";
+import { withParticipantSessionGrant } from "../exec-approval-participation-detail.js";
 import {
   canResolveParticipationExecApproval,
   participationApprovalTurnActor,
 } from "../exec-approval-participation.js";
+import type { ExecApprovalSignatureRelay } from "../exec-approval-signature-relay.js";
 import type { OperatorApprovalTerminalReason } from "../operator-approval-store.js";
 import type { OperatorApprovalStoreGuard } from "../operator-approval-store.types.js";
 import {
@@ -328,6 +329,7 @@ async function handleApprovalWaitDecision<TPayload>(params: {
     {
       id,
       decision,
+      ...(decision && terminalSnapshot.decisionNote ? { note: terminalSnapshot.decisionNote } : {}),
       createdAtMs: terminalSnapshot.createdAtMs,
       expiresAtMs: terminalSnapshot.expiresAtMs,
       terminalReason: terminalReason ?? terminalSnapshot.terminalReason,
@@ -384,6 +386,9 @@ export async function handlePendingApprovalRequest<
       {
         id: params.record.id,
         decision: projectedDecision,
+        ...(projectedDecision && params.record.decisionNote
+          ? { note: params.record.decisionNote }
+          : {}),
         createdAtMs: params.record.createdAtMs,
         expiresAtMs: params.record.expiresAtMs,
       },
@@ -403,17 +408,21 @@ export async function handlePendingApprovalRequest<
           excludeConnId: params.clientConnId,
         });
     if (!suppressDelivery) {
+      const reviewerEvent = {
+        ...params.requestEvent,
+        request: withParticipantSessionGrant(params.requestEvent.request, params.record),
+      };
       if (approvalClientConnIds) {
         params.context.broadcastToConnIds(
           params.requestEventName,
-          params.requestEvent,
+          reviewerEvent,
           approvalClientConnIds,
           {
             dropIfSlow: true,
           },
         );
       } else {
-        params.context.broadcast(params.requestEventName, params.requestEvent, {
+        params.context.broadcast(params.requestEventName, reviewerEvent, {
           dropIfSlow: true,
         });
       }

@@ -5,7 +5,6 @@ import {
   replaceSessionEntry,
   replaceSessionEntrySync,
 } from "../../config/sessions/session-accessor.js";
-import { replaceIndependentSessionEntrySyncForTest } from "../../config/sessions/session-accessor.sqlite-independence.test-support.js";
 import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import { prepareSessionPatchSidebarAncestors } from "./sessions-patch-sidebar-ancestors.js";
 
@@ -29,12 +28,7 @@ it("checks retained ancestor placement without host SQL and rejects archival and
       agentId: "main",
       assertCallerCurrent() {},
       ancestors: [
-        {
-          key: root,
-          expectedSessionId: root,
-          expectedCreatedIndependently: false,
-          expectedCategory: null,
-        },
+        { key: root, expectedSessionId: root, expectedSidebarRoot: false, expectedCategory: null },
       ],
     });
     try {
@@ -50,7 +44,7 @@ it("checks retained ancestor placement without host SQL and rejects archival and
       }
       await replaceSessionEntry(scope(root), { ...entry, archivedAt: 42 });
       expect(() => guard.assertCurrent()).toThrow("changed before patch");
-      replaceIndependentSessionEntrySyncForTest(scope(root), entry);
+      await replaceSessionEntry(scope(root), { ...entry, sidebarRoot: true });
       expect(() => guard.assertCurrent()).toThrow("changed before patch");
     } finally {
       guard.release();
@@ -78,7 +72,7 @@ it("rejects an unrelated supplied ancestor without looking it up", async () => {
           {
             key: "agent:other:private",
             expectedSessionId: "secret",
-            expectedCreatedIndependently: false,
+            expectedSidebarRoot: false,
             expectedCategory: null,
           },
         ],

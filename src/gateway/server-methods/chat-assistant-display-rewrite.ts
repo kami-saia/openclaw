@@ -111,8 +111,8 @@ export function buildAssistantDisplayRewrite(params: {
     },
     { managedMediaUrls },
   );
-  const modelContent = Array.isArray(params.message.content)
-    ? (params.message.content as AssistantDisplayContentBlock[])
+  const modelContent: AssistantDisplayContentBlock[] = Array.isArray(params.message.content)
+    ? params.message.content
     : [];
   let original = previousDisplay ?? modelContent;
   if (previousDisplay && params.mediaBySource?.size) {
@@ -144,9 +144,6 @@ export function buildAssistantDisplayRewrite(params: {
       : [],
   );
   const authoredText = extractAssistantPhaseText(params.message);
-  const joinedCaption = authoredText
-    ? sanitizeAssistantDisplayText(splitMediaFromOutput(authoredText).text)
-    : undefined;
   // A row mirroring one native CLI message owns only that message; earlier
   // narration in the delivered caption is already shown by its own native rows.
   const nativeMirror = Boolean(
@@ -154,15 +151,26 @@ export function buildAssistantDisplayRewrite(params: {
   );
   // Delivery can join multiple authored blocks into one caption. Consume that
   // caption while retaining the original blocks around their selected media.
-  const captions =
-    params.mediaBySource?.size && joinedCaption
+  const matchCaption = (preserveTrailingWhitespace: boolean) => {
+    const caption =
+      authoredText &&
+      sanitizeAssistantDisplayText(
+        splitMediaFromOutput(authoredText, { preserveTrailingWhitespace }).text,
+      );
+    return caption
       ? findAssistantCaptionBlocks({
           content: prepared.content,
-          caption: joinedCaption,
+          caption,
           nativeMirror,
           usageLine: params.responseUsageLine,
         })
       : { blocks: [], usage: "" };
+  };
+  const preparedCaption = params.mediaBySource?.size ? matchCaption(false) : undefined;
+  const captions =
+    preparedCaption && !preparedCaption.blocks.length
+      ? matchCaption(true)
+      : (preparedCaption ?? { blocks: [], usage: "" });
   const matchingCaptions = captions.blocks;
   const retainOriginalText = params.retainOriginalText || matchingCaptions.length > 0;
   // Final delivery replaces its own media while retaining prepared progress segments.

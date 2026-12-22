@@ -267,7 +267,7 @@ describe("sessions-list-tool", () => {
           archived: state,
           archivedAt: state ? 20 : undefined,
           pinned: false,
-          createdIndependently: true,
+          sidebarRoot: true,
         })),
       });
       const tool = createTool();
@@ -285,7 +285,7 @@ describe("sessions-list-tool", () => {
       expect(rows?.map(({ archived: state, pinned }) => ({ archived: state, pinned }))).toEqual(
         states.map((state) => ({ archived: state, pinned: false })),
       );
-      expect(rows?.every((row) => row.createdIndependently === true)).toBe(true);
+      expect(rows?.every((row) => row.sidebarRoot === true)).toBe(true);
       expect(rows?.every((row) => !Object.hasOwn(row, "archivedAt"))).toBe(true);
     },
   );

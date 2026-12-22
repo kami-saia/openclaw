@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const resolveFirstGithubTokenMock = vi.fn();
 const resolveCopilotRuntimeAuthMock = vi.fn();
 
+// mock-isolation: no real token store may be read.
 vi.mock("./auth.js", () => ({
   resolveFirstGithubToken: (...args: unknown[]) => resolveFirstGithubTokenMock(...args),
 }));
 
+// mock-isolation: no real token exchange may run.
 vi.mock("./runtime-auth.js", () => ({
   DEFAULT_COPILOT_API_BASE_URL: "https://api.individual.githubcopilot.com",
   resolveCopilotRuntimeAuth: (...args: unknown[]) => resolveCopilotRuntimeAuthMock(...args),
@@ -201,6 +203,8 @@ describe("GitHub Copilot image generation provider", () => {
     const provider = buildGithubCopilotImageGenerationProvider();
     const result = await provider.generateImage({
       provider: "github-copilot",
+      model: COPILOT_DEFAULT_IMAGE_MODEL,
+      cfg: {},
       prompt: "sunset",
     });
 

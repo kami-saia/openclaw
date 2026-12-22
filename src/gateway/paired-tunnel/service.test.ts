@@ -54,7 +54,8 @@ function harness(initial: {
     relayUrl: "https://relay.example",
   };
   const startRuntime = vi.fn(async (p: Parameters<NonNullable<StartArg>>[0]) => {
-    ready = (msg) => p.onReady({ type: "ready", relayUrl: "", directAddrs: [], ...msg });
+    ready = (msg) =>
+      p.onReady({ type: "ready", keyCreated: false, relayUrl: "", directAddrs: [], ...msg });
     return {
       settings: p.settings,
       pushMembership: (seq: number, admitted: string[]) => pushes.push({ seq, admitted }),
@@ -112,12 +113,12 @@ describe("resolvePairedTunnelAdmission", () => {
       ],
       nowMs: 1_000,
     });
-    expect(result.admitted).toEqual(
-      [
+    expect(new Set(result.admitted)).toEqual(
+      new Set([
         devicePeerKey(RAW_A),
         await deriveBootstrapPeerKey("live", SERVER_KEY),
         await deriveBootstrapPeerKey("later", SERVER_KEY),
-      ].toSorted((a, b) => a.localeCompare(b)),
+      ]),
     );
     expect(result.nextExpiryMs).toBe(5_000);
   });
@@ -210,9 +211,7 @@ describe("paired tunnel service", () => {
     h.state.paired = [device(RAW_A)];
     h.change();
     await vi.advanceTimersByTimeAsync(0);
-    expect(h.pushes.at(-1)?.admitted).toEqual(
-      [boot, devicePeerKey(RAW_A)].toSorted((a, b) => a.localeCompare(b)),
-    );
+    expect(new Set(h.pushes.at(-1)?.admitted)).toEqual(new Set([boot, devicePeerKey(RAW_A)]));
     // An unrelated change inside the window must not restart the grace.
     h.setClock(1_000 + CONSUMED_SETUP_CODE_GRACE_MS / 2);
     h.change();
@@ -371,7 +370,13 @@ describe("paired tunnel service", () => {
     await h.service.reconcileRuntimePolicy();
     expect(h.startRuntime).toHaveBeenCalledTimes(2);
     expect(h.stop).toHaveBeenCalledTimes(1);
-    firstReady({ type: "ready", endpointKey: "iroh:stale", relayUrl: "", directAddrs: [] });
+    firstReady({
+      type: "ready",
+      keyCreated: false,
+      endpointKey: "iroh:stale",
+      relayUrl: "",
+      directAddrs: [],
+    });
     expect(h.service.serverKey()).toBeUndefined();
     await h.service.stop();
   });

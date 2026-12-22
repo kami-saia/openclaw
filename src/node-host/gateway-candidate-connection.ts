@@ -52,7 +52,7 @@ export function formatGatewayCandidateUrl(gateway: NodeHostGatewayConfig): strin
     if (!gateway.openclawId) {
       throw new Error("OpenClaw ID node target is missing");
     }
-    return `openclaw-id://${gateway.openclawId.pin.claw_id}`;
+    return `openclaw-id://${gateway.openclawId.v === 2 ? encodeURIComponent(gateway.openclawId.clawId) : gateway.openclawId.pin.claw_id}`;
   }
   if (gateway.kind === "paired-tunnel") {
     if (!gateway.pairedTunnel) {

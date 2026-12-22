@@ -347,8 +347,9 @@ function hasTalkSurface(node?: NodeCommandPolicyNode): boolean {
 function resolveNodeCommandAllowlistInternal(
   cfg: OpenClawConfig,
   node?: NodeCommandPolicyNode,
-  pairing = false,
+  source: "device" | "pairing" | "ssh" = "device",
 ): Set<string> {
+  const pairing = source === "pairing";
   const platformId = normalizePlatformId(node?.platform, node?.deviceFamily);
   const desktop = platformId === "macos" || platformId === "windows" || platformId === "linux";
   const base = PLATFORM_DEFAULTS[platformId].filter(
@@ -361,11 +362,14 @@ function resolveNodeCommandAllowlistInternal(
   const talkCommands = hasTalkSurface(node) ? TALK_PTT_COMMANDS : [];
   const pluginPolicy = getPreparedPluginNodePolicy();
   const pluginDefaults = pluginPolicy?.defaults.get(platformId) ?? [];
-  const approved = desktop
-    ? (node?.approvedCommands ?? (isLiveNodeSession(node) ? (node?.commands ?? []) : [])).filter(
-        (command) => DESKTOP_HOST_COMMANDS.has(command.trim()),
-      )
-    : [];
+  const approved =
+    source === "ssh"
+      ? ["system.run"]
+      : desktop
+        ? (
+            node?.approvedCommands ?? (isLiveNodeSession(node) ? (node?.commands ?? []) : [])
+          ).filter((command) => DESKTOP_HOST_COMMANDS.has(command.trim()))
+        : [];
   const extra = cfg.gateway?.nodes?.commands?.allow ?? [];
   const deny = new Set(cfg.gateway?.nodes?.commands?.deny ?? []);
   // FORK: denylist-first mode. Everything the node declares/advertises is
@@ -435,11 +439,17 @@ export function resolveNodeCommandAllowlist(
   return resolveNodeCommandAllowlistInternal(cfg, node);
 }
 
+export function resolveSshNodeCommands(cfg: OpenClawConfig) {
+  return resolveNodeCommandAllowlistInternal(cfg, undefined, "ssh").has("system.run")
+    ? ["system.run"]
+    : [];
+}
+
 export function resolveNodePairingCommandAllowlist(
   cfg: OpenClawConfig,
   node?: NodeCommandPolicyNode,
 ): Set<string> {
-  return resolveNodeCommandAllowlistInternal(cfg, node, true);
+  return resolveNodeCommandAllowlistInternal(cfg, node, "pairing");
 }
 
 export function normalizeDeclaredNodeCommands(params: {

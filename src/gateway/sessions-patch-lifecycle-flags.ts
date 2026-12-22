@@ -3,10 +3,34 @@ import { SessionsPatchMutationSchema } from "../../packages/gateway-protocol/src
 import { isPinnableSessionEntry } from "../config/sessions/session-pin-policy.js";
 import type { InternalSessionEntry as SessionEntry } from "../config/sessions/types.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
-import { isSubagentSessionKey } from "../routing/session-key.js";
-import { isIncognitoSessionKey } from "../shared/incognito-session-key.js";
-import { resolveProtectedSessionVisibilityError } from "./server-methods/sessions-shared.js";
+import {
+  isIncognitoSessionKey,
+  isSubagentSessionKey,
+  parseAgentSessionKey,
+} from "../routing/session-key.js";
+import {
+  isCronSessionDisplayKey,
+  isSubagentSessionRow,
+} from "../shared/session-list-visibility.js";
+import {
+  isAgentMainSessionKey,
+  resolveProtectedSessionVisibilityError,
+} from "./server-methods/sessions-shared.js";
 import { invalidSessionRequest as invalid } from "./session-request-error.js";
+
+export function isPersistentSidebarSession(cfg: OpenClawConfig, key: string, entry: SessionEntry) {
+  return (
+    Boolean(entry.sessionId) &&
+    entry.archivedAt === undefined &&
+    !entry.incognito &&
+    !entry.pluginOwnerId &&
+    !isIncognitoSessionKey(key) &&
+    !isSubagentSessionRow(key, entry) &&
+    !isCronSessionDisplayKey(key) &&
+    Boolean(parseAgentSessionKey(key)) &&
+    !isAgentMainSessionKey(cfg, key)
+  );
+}
 
 export function preservesSessionRecency(patch: SessionsPatchParams): boolean {
   const fields = Object.entries(patch)
@@ -58,12 +82,39 @@ export function applySessionPatchLifecycleFlags(params: {
   archivedBy?: SessionEntry["archivedBy"];
 }): ErrorShape | undefined {
   const { patch, next, existingEntry, storeKey, now, archivedBy } = params;
-  if (patch.createdIndependently === true) {
-    if (isSubagentSessionKey(storeKey) || isIncognitoSessionKey(storeKey) || next.incognito) {
-      return invalid("only a persistent session can be marked independent").error;
+  if (patch.sidebarParentKey !== undefined) {
+    const parent = patch.sidebarParentKey.trim();
+    if (
+      !existingEntry ||
+      !isPersistentSidebarSession(params.cfg, storeKey, next) ||
+      parseAgentSessionKey(parent)?.agentId !== parseAgentSessionKey(storeKey)?.agentId ||
+      parent === storeKey ||
+      patch.sidebarRoot !== undefined ||
+      patch.archived !== undefined ||
+      next.category?.trim() ||
+      patch.category !== undefined
+    ) {
+      return invalid(
+        "Move an active ungrouped chat under another active session in the same agent.",
+      ).error;
     }
-    // Lineage stays readable; independence only ends subagent treatment.
-    next.createdIndependently = true;
+    next.$sidebarParentKey = parent;
+    delete next.sidebarRoot;
+  }
+  if ("sidebarRoot" in patch) {
+    if (patch.sidebarRoot === true) {
+      if (isSubagentSessionKey(storeKey)) {
+        return invalid("cannot promote a hidden subagent run; use a persistent session instead")
+          .error;
+      }
+      next.sidebarRoot = true;
+      delete next.$sidebarParentKey;
+    } else {
+      delete next.sidebarRoot;
+    }
+  }
+  if (typeof patch.category === "string" && next.$sidebarParentKey) {
+    return invalid("Chat placement changed. Refresh before moving it to a group.").error;
   }
   if ("archived" in patch) {
     if (patch.archived === true) {

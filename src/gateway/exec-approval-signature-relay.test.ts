@@ -4,6 +4,7 @@
  */
 import { describe, expect, test, vi } from "vitest";
 import { buildSystemRunApprovalBinding } from "../infra/system-run-approval-binding.js";
+import type { ExecApprovalManager } from "./exec-approval-manager.js";
 import { createTestApprovalManager } from "./exec-approval-manager.test-support.js";
 import {
   checkApprovalSignatureRelay,
@@ -40,11 +41,7 @@ function signed(approvalId: string, decision = "allow-once", ttlMs = 60_000) {
   } satisfies ExecApprovalSignatureRelay;
 }
 
-function forward(
-  manager: ReturnType<typeof createTestApprovalManager>,
-  runId: string,
-  extra: Record<string, unknown> = {},
-) {
+function forward(manager: ExecApprovalManager, runId: string, extra: Record<string, unknown> = {}) {
   return sanitizeSystemRunParamsForForwarding({
     nodeId: "node-1",
     client,
@@ -60,7 +57,7 @@ function forward(
   });
 }
 
-async function registerRun(manager: ReturnType<typeof createTestApprovalManager>, id: string) {
+async function registerRun(manager: ExecApprovalManager, id: string) {
   const record = manager.create(
     {
       host: "node",

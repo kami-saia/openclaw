@@ -38,6 +38,7 @@ export function relayAccessBindOptions(relayAccessBridge: string | undefined): {
 
 export class RelayAccessBridgeClient {
   private stopped = false;
+  private retryDelayMs = RETRY_MIN_MS;
   private conn: IrohConnection | undefined;
   private wake: (() => void) | undefined;
 
@@ -58,7 +59,7 @@ export class RelayAccessBridgeClient {
   async run(): Promise<void> {
     const fp = logFingerprint(this.params.bridgeId);
     const minMs = this.params.retryMinMs ?? RETRY_MIN_MS;
-    let delay = minMs;
+    this.retryDelayMs = minMs;
     while (!this.stopped) {
       const startedAt = Date.now();
       try {
@@ -91,9 +92,9 @@ export class RelayAccessBridgeClient {
       if (this.stopped) {
         return;
       }
-      delay = Date.now() - startedAt >= STABLE_MS ? minMs : delay;
-      await this.sleep(delay);
-      delay = Math.min(delay * 2, RETRY_MAX_MS);
+      const wait = Date.now() - startedAt >= STABLE_MS ? minMs : this.retryDelayMs;
+      this.retryDelayMs = Math.min(wait * 2, RETRY_MAX_MS);
+      await this.sleep(wait);
     }
   }
 

@@ -17,7 +17,9 @@ import { createSessionGroup, runSessionAction } from "./session-organizer-menu.r
 import "../test-helpers/app-sidebar-suite.ts";
 import "./app-sidebar.tsx";
 
-async function mountFamily(options: { activeParent?: boolean; beforePatch?: Promise<void> } = {}) {
+async function mountFamily(
+  options: { customHome?: boolean; activeParent?: boolean; beforePatch?: Promise<void> } = {},
+) {
   const row = (id: string, updatedAt: number, extra: Partial<GatewaySessionRow>) => ({
     key: `agent:main:${id}`,
     sessionId: `${id}-id`,
@@ -37,6 +39,13 @@ async function mountFamily(options: { activeParent?: boolean; beforePatch?: Prom
       spawnedBy: "agent:main:parent",
     }),
   };
+  if (options.customHome) {
+    family.child = row("worktree", 2, {
+      createdVia: "operator",
+      spawnDepth: 0,
+      parentSessionKey: "agent:main:home",
+    });
+  }
   const patches: Record<string, unknown>[] = [];
   const request = createGatewayRequestMock(async (method, raw) => {
     const params = isRecord(raw) ? raw : {};
@@ -55,9 +64,7 @@ async function mountFamily(options: { activeParent?: boolean; beforePatch?: Prom
       await options.beforePatch;
       family.child = {
         ...child,
-        ...(typeof params.createdIndependently === "boolean"
-          ? { createdIndependently: params.createdIndependently }
-          : {}),
+        ...(typeof params.sidebarRoot === "boolean" ? { sidebarRoot: params.sidebarRoot } : {}),
         category: typeof params.category === "string" ? params.category : undefined,
         updatedAt: (child.updatedAt ?? 1) + 1,
       };
@@ -71,13 +78,47 @@ async function mountFamily(options: { activeParent?: boolean; beforePatch?: Prom
   const sessions = createTestSessionCapability(gateway.gateway);
   await sessions.refresh({ agentId: "main", force: true });
   await sessions.groupsLoad();
-  const { sidebar } = await mountSidebar(gateway.gateway, sessions);
+  const { sidebar } = await mountSidebar(
+    gateway.gateway,
+    sessions,
+    "panel",
+    options.customHome
+      ? {
+          defaultId: "main",
+          mainKey: "home",
+          scope: "per-sender",
+          agents: [{ id: "main" }],
+        }
+      : null,
+  );
   sidebar.connected = true;
   sidebar.activeRouteId = "chat";
   sidebar.sessionKey = sessionKey;
   await sidebar.updateComplete;
   return { sidebar, sessions, family, patches };
 }
+
+it("files a worktree linked to custom Home without promoting it", async () => {
+  const { sidebar, family, patches } = await mountFamily({ customHome: true });
+  const row = sidebar.findSidebarSessionByKey(family.child.key)!;
+  expect(row.isChild).toBe(false);
+  await sidebar.sessionOrganizer.assignSessionCategory(row, "Projects");
+  expect(patches[0]?.category).toBe("Projects");
+  expect(patches[0]).not.toHaveProperty("sidebarRoot");
+});
+
+it("offers promotion and child drops when the original parent is archived", async () => {
+  const { sidebar, family } = await mountFamily();
+  const row = sidebar.findSidebarMenuSessionByKey(family.child.key)!;
+  expect(row.isChild).toBe(false);
+  sidebar.sessionOrganizer.startSessionDrag(row);
+  expect(sidebar.sessionOrganizer.isDraggingChildSession).toBe(true);
+  sidebar.sessionOrganizer.finishSessionDrag();
+  sidebar.sidebarMenus.openSessionMenu(row, 0, 0);
+  await expect
+    .poll(() => sidebar.querySelector('[data-value="move-to-top-level"]')?.textContent)
+    .toContain("Move to top level");
+});
 
 it("moves only the held child before the receipt without enabling Pin, then restores it on refusal", async () => {
   const pending = Promise.withResolvers<void>();
@@ -130,7 +171,14 @@ it.each(["existing group", "new group"])(
         await operation;
       }
       expect(patches).toEqual([
-        expect.objectContaining({ category: "Projects", createdIndependently: true }),
+        expect.objectContaining({
+          category: "Projects",
+          sidebarRoot: true,
+          expectedSidebarParentKey: null,
+          expectedSidebarRoot: false,
+          expectedArchived: false,
+          expectedCategory: null,
+        }),
       ]);
       family.parent = { ...family.parent, archived: false, updatedAt: 10 };
       family.child = { ...family.child, category: undefined, updatedAt: 11 };
@@ -138,7 +186,7 @@ it.each(["existing group", "new group"])(
       await sidebar.updateComplete;
       expect(sidebar.findSidebarSessionByKey(family.child.key)).toMatchObject({
         isChild: false,
-        createdIndependently: true,
+        sidebarRoot: true,
       });
       expect(family.child).toMatchObject({
         sessionId: "child-id",
@@ -163,17 +211,18 @@ it.each(["existing group", "new group"])(
   },
 );
 
-it("moves an independent saved child into Pinned", async () => {
+it("moves a demoted saved child out of Pinned without forgetting its pin", async () => {
   const { sidebar, sessions, family } = await mountFamily();
   const key = family.child.key;
   sidebar.sidebarEntries = [`session:${key}`];
-  const placements = () =>
-    [...sidebar.querySelectorAll(`.sidebar-recent-session[data-session-key="${key}"]`)].map(
+  const placementsAfter = async (sidebarRoot: boolean) => {
+    await sessions.patch(key, { sidebarRoot });
+    await sidebar.updateComplete;
+    return [...sidebar.querySelectorAll(`.sidebar-recent-session[data-session-key="${key}"]`)].map(
       (row) => row.closest<HTMLElement>("[data-session-section]")?.dataset.sessionSection,
     );
-  await sidebar.updateComplete;
-  expect(placements()).toEqual(["ungrouped"]);
-  await sessions.patch(key, { createdIndependently: true });
-  await sidebar.updateComplete;
-  expect(placements()).toEqual(["pinned"]);
+  };
+  expect(await placementsAfter(true)).toEqual(["pinned"]);
+  expect(await placementsAfter(false)).toEqual(["ungrouped"]);
+  expect(await placementsAfter(true)).toEqual(["pinned"]);
 });
