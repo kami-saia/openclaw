@@ -68,13 +68,13 @@ vi.mock("../../auto-reply/reply/agent-runner-execution.js", async (importOrigina
   executeAgentTurn: runtime.execute,
 }));
 
-function createRequestClients(native = false) {
+function createRequestClients(nativeId?: "openclaw-macos" | "openclaw-android") {
   const profile = ensureGatewayOwnerProfile("Gateway Owner");
   const client = {
     ...createOperatorWsClient({
       connId: "prestart-owner",
-      clientInfo: native
-        ? { id: "openclaw-macos", mode: "ui" }
+      clientInfo: nativeId
+        ? { id: nativeId, mode: "ui" }
         : { id: "openclaw-control-ui", mode: "webchat" },
       scopes: ["operator.write"],
     }),
@@ -127,7 +127,14 @@ function resetFixture(clients: Set<GatewayClient & { connId: string }>) {
   runtime.execute.mockReset();
 }
 
-test.for(["accepted", "unavailable", "rejected", "withdrawn", "long-tool"] as const)(
+test.for([
+  "accepted",
+  "unavailable",
+  "rejected",
+  "withdrawn",
+  "long-tool",
+  "app-long-tool",
+] as const)(
   "preserves steering through preparation and active tools when injection is %s",
   async (injection, { signal }) => {
     using warning = vi.spyOn(diagnosticLogger, "warn").mockImplementation(() => {});
@@ -163,7 +170,8 @@ test.for(["accepted", "unavailable", "rejected", "withdrawn", "long-tool"] as co
     let steerSource: RpcSourceRef | undefined;
     let deadline: (() => void) | undefined;
     let backingRun: Promise<void> | undefined;
-    const longTool = injection === "long-tool";
+    const appLongTool = injection === "app-long-tool";
+    const longTool = injection === "long-tool" || appLongTool;
     let toolSignal: AbortSignal | undefined;
     const toolStarted = createDeferred();
     const provider = holdAssistantResponse("Original work completed.");
@@ -201,7 +209,9 @@ test.for(["accepted", "unavailable", "rejected", "withdrawn", "long-tool"] as co
     let clock = 0;
     const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
     const logGateway = { ...createSubsystemLogger("test/gateway"), info: vi.fn() };
-    const { client, clients, getClientConnIds } = createRequestClients(longTool);
+    const { client, clients, getClientConnIds } = createRequestClients(
+      appLongTool ? "openclaw-android" : longTool ? "openclaw-macos" : undefined,
+    );
     const context = {
       getClientConnIds,
       logGateway,
@@ -427,7 +437,7 @@ test.for(["accepted", "unavailable", "rejected", "withdrawn", "long-tool"] as co
           agentId: "main",
           sessionKey,
           message: steerText,
-          queueMode: "steer",
+          ...(appLongTool ? {} : { queueMode: "steer" }),
           deliver: false,
           idempotencyKey: steerRunId,
         },
@@ -473,7 +483,8 @@ test.for(["accepted", "unavailable", "rejected", "withdrawn", "long-tool"] as co
       if (injection === "accepted" || longTool) {
         if (longTool) {
           expect(nativeSession?.getSteeringMessages()).toHaveLength(1);
-          expect(toolSignal?.aborted).toBe(false);
+          // An ordinary app send interrupts the tool; an explicit Steer waits for it.
+          expect(toolSignal?.aborted).toBe(appLongTool);
         }
         await pendingCustody(true);
         releaseSteerCommit.resolve();
@@ -551,7 +562,7 @@ test.for(["accepted", "unavailable", "rejected", "withdrawn", "long-tool"] as co
           expect.stringContaining(`stage=queued sessionId=${sessionId} runId=${steerRunId}`),
         );
       }
-      expect(dispatchInboundMessageMock).toHaveBeenCalledTimes(longTool ? 1 : 2);
+      expect(dispatchInboundMessageMock).toHaveBeenCalledTimes(longTool && !appLongTool ? 1 : 2);
       expectSingleUserInput(storePath, sessionKey, steerText);
     } finally {
       if (steerSource) {
@@ -701,3 +712,178 @@ test("queues a fresh follow-up while stopped preparation still owns the reply sl
     testState.agentConfig = undefined;
   }
 });
+
+async function runNativeBurst(
+  signal: AbortSignal,
+  options: { refuseFirst: false | "before-attempt" | "during-attempt" },
+  check: (result: {
+    received: Array<{ text: string; timing: string | undefined }>;
+    texts: string[];
+    sessionKey: string;
+    later: string[];
+    finishFirstTurn: () => void;
+    readPending: () => Promise<ChatPendingInputsPage>;
+  }) => Promise<void> | void,
+) {
+  const realDispatch = await loadRealChatDispatch();
+  testState.agentConfig = { workspace: tempDirs.make("openclaw-native-burst-") };
+  const { storePath } = await createSessionStoreDir();
+  const started = createDeferred();
+  const releaseRun = createDeferred();
+  const texts = ["Burst one.", "Burst two.", "Burst three."];
+  const settled = new Map(texts.map((_, index) => ["native-burst-" + index, createDeferred()]));
+  const received: Array<{ text: string; timing: string | undefined }> = [];
+  const later: string[] = [];
+  let refusing = options.refuseFirst === "before-attempt";
+  let declineNext = options.refuseFirst === "during-attempt";
+  const attempted = createDeferred();
+  const decline = createDeferred();
+  let operation: ReplyOperation | undefined;
+  let sessionKey: string | undefined;
+  const { client, clients, getClientConnIds } = createRequestClients("openclaw-android");
+  const request = { client, context: { getClientConnIds, broadcast: vi.fn() } };
+  runtime.execute.mockImplementation(async ({ followupRun, opts, replyOperation }) => {
+    const runId = expectDefined(opts?.runId, "runtime run ID");
+    if (operation) {
+      opts?.onAgentRunStart?.(runId);
+      await followupRun.userTurnTranscriptRecorder?.persistApproved();
+      later.push(followupRun.prompt);
+      return successfulChatTurn(runId, "Later turn.");
+    }
+    operation = expectDefined(replyOperation, "initial reply owner");
+    operation.attachBackend({
+      kind: "embedded",
+      runId,
+      supportsTranscriptCommitWait: true,
+      terminalReplyExpectation: followupRun.run.terminalReplyExpectation,
+      toolAuthorityFingerprint: operation.bindToolAuthorityRoute(followupRun.run),
+      cancel: () => {},
+      messageInjectionV2: {
+        version: 2,
+        isAvailable: () => !refusing,
+        queueMessage: async (text, injection, assertCurrent) => {
+          assertCurrent();
+          if (declineNext) {
+            declineNext = false;
+            attempted.resolve();
+            await decline.promise;
+            throw new Error("Runtime declined late steering");
+          }
+          received.push({ text, timing: injection?.steeringTiming });
+          injection?.onQueueAccepted?.(true);
+          await injection?.userTurnTranscriptRecorder?.persistApproved();
+        },
+      },
+    });
+    started.resolve();
+    await releaseRun.promise;
+    return successfulChatTurn(runId, "Original work completed.");
+  });
+  dispatchInboundMessageMock.mockImplementation(async (raw: unknown) => {
+    const params = raw as Parameters<typeof dispatchInboundMessage>[0];
+    try {
+      return await realDispatch(params);
+    } finally {
+      settled.get(params.replyOptions?.runId ?? "")?.resolve();
+    }
+  });
+  try {
+    const created = await directSessionReq<{ key: string }>(
+      "sessions.create",
+      { agentId: "main", message: "Do the original work." },
+      request,
+    );
+    expect(created.ok, JSON.stringify(created.error)).toBe(true);
+    const key = expectDefined(created.payload, "created session").key;
+    sessionKey = key;
+    await withinTest(started.promise, signal);
+    for (const [index, message] of texts.entries()) {
+      const idempotencyKey = "native-burst-" + index;
+      const sent = await directSessionReq(
+        "chat.send",
+        { sessionKey: key, message, idempotencyKey },
+        request,
+      );
+      expect(sent).toMatchObject({ ok: true, payload: { status: "started" } });
+      if (refusing) {
+        await withinTest(expectDefined(settled.get(idempotencyKey), "dispatch").promise, signal);
+        refusing = false;
+      }
+    }
+    if (options.refuseFirst === "during-attempt") {
+      await withinTest(attempted.promise, signal);
+      // All three are in flight at once: the first undecided, the others behind it.
+      await vi.waitFor(() => {
+        for (const id of settled.keys()) {
+          expect(rpcSourceTesting.get(id)?.input.injection).toBeDefined();
+        }
+      }, 10_000);
+      expect(received).toEqual([]);
+      decline.resolve();
+    }
+    await withinTest(Promise.all([...settled.values()].map(({ promise }) => promise)), signal);
+    expect(runtime.execute).toHaveBeenCalledOnce();
+    await check({
+      received,
+      texts,
+      sessionKey: key,
+      later,
+      finishFirstTurn: () => {
+        operation?.complete();
+        releaseRun.resolve();
+      },
+      readPending: async () => {
+        const history = await directSessionReq<{ pendingInputs: ChatPendingInputsPage }>(
+          "chat.history",
+          { agentId: "main", sessionKey: key },
+          request,
+        );
+        return expectDefined(history.payload, "input history").pendingInputs;
+      },
+    });
+  } finally {
+    const released = captureSessionControllerSettlement({
+      scope: storePath,
+      identities: [sessionKey],
+    });
+    decline.resolve();
+    clearFixture(storePath, sessionKey);
+    operation?.complete();
+    releaseRun.resolve();
+    await released;
+    resetFixture(clients);
+    testState.agentConfig = undefined;
+  }
+}
+
+test("steers a native app burst into the running turn without waiting for its tools", async ({
+  signal,
+}) => {
+  await runNativeBurst(signal, { refuseFirst: false }, ({ received, texts, sessionKey }) => {
+    expect(received).toEqual(
+      texts.map((text) => ({ text: expect.stringContaining(text), timing: undefined })),
+    );
+    expect(getFollowupQueueDepth(sessionKey)).toBe(0);
+  });
+});
+
+test.for(["before-attempt", "during-attempt"] as const)(
+  "answers native app messages the running turn refused %s in one later turn",
+  async (refuseFirst, { signal }) => {
+    await runNativeBurst(
+      signal,
+      { refuseFirst },
+      async ({ received, texts, sessionKey, later, finishFirstTurn, readPending }) => {
+        expect(received).toEqual([]);
+        expect(getFollowupQueueDepth(sessionKey)).toBe(texts.length);
+        finishFirstTurn();
+        await vi.waitFor(() => expect(getFollowupQueueDepth(sessionKey)).toBe(0), 10_000);
+        await vi.waitFor(async () => expect((await readPending()).items).toEqual([]), 10_000);
+        expect(later).toHaveLength(1);
+        const positions = texts.map((text) => later[0]?.indexOf(text) ?? -1);
+        expect(positions).not.toContain(-1);
+        expect(positions).toEqual(positions.toSorted((left, right) => left - right));
+      },
+    );
+  },
+);

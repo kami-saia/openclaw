@@ -20,7 +20,10 @@ import {
   finalizeReplyMessageInjectionAttempt,
   type ReplyOperation,
 } from "../../sessions/session-controller.js";
-import { markSessionControllerInputQueuedBehindStuckRun } from "../../sessions/session-controller.mailbox-source.js";
+import {
+  markSessionControllerInputQueuedBehindStuckRun,
+  mustWaitBehindEarlierInput,
+} from "../../sessions/session-controller.mailbox-source.js";
 import { canInjectReplyMessageTarget } from "../../sessions/session-controller.message-injection.js";
 import {
   hasReplySteeringRequesterMismatch,
@@ -66,7 +69,8 @@ type ActiveReplySteerFallbackReason =
   | "reply-owner-ended"
   | "model-fallback-changed"
   | "execution-settings-changed"
-  | "independent-request";
+  | "independent-request"
+  | "earlier-input-waiting";
 
 type ActiveReplySteerParams = {
   steeringIntent?: RunReplyAgentParams["steeringIntent"];
@@ -245,6 +249,9 @@ export async function runActiveReplySteer(
     }
     if (admission === "fallback") {
       return await fallback("admission-changed");
+    }
+    if (followupRun.controllerInput && mustWaitBehindEarlierInput(followupRun.controllerInput)) {
+      return await fallback("earlier-input-waiting");
     }
     if (params.steeringIntent?.kind === "new-execution") {
       return await fallback("execution-settings-changed");

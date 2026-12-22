@@ -1,5 +1,8 @@
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
-import { isControlUiClient } from "../../../packages/gateway-protocol/src/client-info.js";
+import {
+  isControlUiClient,
+  isNativeAppUiClient,
+} from "../../../packages/gateway-protocol/src/client-info.js";
 import { ErrorCodes, errorShape } from "../../../packages/gateway-protocol/src/index.js";
 import type { AdmittedRunOperatorAuthority } from "../../agents/admitted-run-context.js";
 import { resolveAgentWorkspaceDir } from "../../agents/agent-scope.js";
@@ -134,8 +137,12 @@ export function createChatSendMessageInjectionStarter(params: {
     !activeSteer &&
     !isInternalTextSlashCommandTurn &&
     (!ctx.InputProvenance || ctx.InputProvenance.kind === "external_user");
+  // fork(steering): a native app has no Steer button, so its ordinary sends join
+  // the running turn at once instead of waiting for tools or becoming follow-ups.
+  const liveAppInput = chatInput && !p.queueMode && isNativeAppUiClient(params.request.clientInfo);
   input.steer = {
-    timing: chatInput ? "after-tool" : undefined,
+    timing: chatInput && !liveAppInput ? "after-tool" : undefined,
+    ...(liveAppInput ? { behindEarlierInput: true as const } : {}),
     requestedAtSequence:
       chatInput && input.policy.mode === "steer" && p.queueMode === "steer"
         ? input.sequence

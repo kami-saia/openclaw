@@ -62,6 +62,32 @@ export function hasEarlierWaitingInput(input: SessionControllerInput): boolean {
   );
 }
 
+/**
+ * True while an earlier user message still waits. Checked after older reservations settle, so
+ * one that has not been tried yet still delays this input at the injection barrier.
+ */
+export function mustWaitBehindEarlierInput(input: SessionControllerInput): boolean {
+  return (
+    input.steer?.behindEarlierInput === true &&
+    input.mailbox.entries.some((earlier) => {
+      const provenance = earlier.source?.run.inputProvenance;
+      return (
+        earlier.sequence < input.sequence &&
+        isSessionControllerSourceQueued(earlier) &&
+        !earlier.claim &&
+        !earlier.injection?.accepted &&
+        !earlier.retirementRequested &&
+        !earlier.abortSignal.aborted &&
+        earlier.task === undefined &&
+        earlier.ready === undefined &&
+        // No message bound by now: nothing a later user message could overtake.
+        earlier.source !== undefined &&
+        (!provenance || provenance.kind === "external_user")
+      );
+    })
+  );
+}
+
 export function settleSessionControllerSourceInjectionOrder(
   input: SessionControllerInput,
   consumed: boolean,

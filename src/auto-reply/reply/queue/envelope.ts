@@ -255,15 +255,32 @@ export function resolveAggregateOwner(items: readonly FollowupRun[]): FollowupRu
   );
 }
 
-export function requiresIndividualCollectDrain(item: FollowupRun): boolean {
+export function requiresIndividualCollectDrain(
+  item: FollowupRun,
+  options: { sharesSkillAuthoring?: boolean } = {},
+): boolean {
   return (
     item.userTurnTranscriptRecorder?.hasPersisted() === true ||
     item.disableCollectBatching === true ||
     item.operatorAuthority?.participationCeiling !== undefined ||
-    item.run.skillLibraryAuthoring !== undefined ||
+    (item.run.skillLibraryAuthoring !== undefined && !options.sharesSkillAuthoring) ||
     item.currentInboundEventKind === "room_event" ||
     item.currentInboundAudio === true
   );
+}
+
+/** Inputs may share a turn's skill grant only when both hold the same kind, or both hold none. */
+export function resolveSkillAuthoringShareKey(item: FollowupRun): string {
+  const grant = item.run.skillLibraryAuthoring;
+  return grant
+    ? JSON.stringify([
+        grant.target,
+        grant.defaultTarget,
+        grant.multipleProfiles,
+        grant.expired === true,
+        grant.assertWorkspaceCurrent !== undefined,
+      ])
+    : "";
 }
 
 type AggregateCancellation = {

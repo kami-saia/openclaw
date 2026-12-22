@@ -16,6 +16,7 @@ import { expectCollected, expectLiveObjects } from "../test-utils/retention.js";
 import { withSessionTurn } from "./session-controller.admission.js";
 import { registerReplyOperationSuccessorBarrier } from "./session-controller.barriers.js";
 import { deferSessionControllerClaimBeforeExecution } from "./session-controller.mailbox-claim.js";
+import { mustWaitBehindEarlierInput } from "./session-controller.mailbox-source.js";
 import {
   reserveSessionControllerSource,
   bindSessionControllerSource,
@@ -537,6 +538,76 @@ describe("controller mailbox scheduling", () => {
     await after.controllerInput!.claim?.settlement.promise;
     expect(order).toEqual(["before task", "native task", "after task"]);
   });
+  type SkillGrant = NonNullable<ReturnType<typeof source>["run"]["skillLibraryAuthoring"]>;
+  const skillGrant = (overrides: Partial<SkillGrant> = {}): SkillGrant => ({
+    target: "personal",
+    defaultTarget: "workspace",
+    multipleProfiles: false,
+    bind: () => {},
+    invoke: async () => {
+      throw new Error("Unexpected skill call");
+    },
+    ...overrides,
+  });
+  it.each([
+    { name: "equal grants minted per message", grants: [skillGrant(), skillGrant()], turns: 1 },
+    { name: "no grants", grants: [undefined, undefined], turns: 1 },
+    { name: "a grant only on the later message", grants: [undefined, skillGrant()], turns: 2 },
+    { name: "a grant only on the earlier message", grants: [skillGrant(), undefined], turns: 2 },
+    {
+      name: "grants with different targets",
+      grants: [skillGrant(), skillGrant({ defaultTarget: "personal" })],
+      turns: 2,
+    },
+    {
+      name: "a current and an expired grant",
+      grants: [skillGrant(), skillGrant({ expired: true })],
+      turns: 2,
+    },
+    {
+      name: "equal grants with different operator scopes",
+      grants: [skillGrant(), skillGrant()],
+      scopes: [["operator.admin"], ["operator.write"]],
+      turns: 2,
+    },
+  ])("answers queued app messages in $turns turn(s) with $name", async (testCase) => {
+    const active = activeOperation("app-group-predecessor");
+    const turns: Array<{ prompt: string; grant: SkillGrant | undefined }> = [];
+    const runs = testCase.grants.map((grant, index) => {
+      const run = source("app message " + index);
+      run.run.skillLibraryAuthoring = grant;
+      const scopes = testCase.scopes?.[index];
+      if (scopes) {
+        run.operatorAuthority = createTestOperatorAuthority({ profileId: "owner", scopes });
+      }
+      return run;
+    });
+    for (const run of runs) {
+      const queued = enqueueFollowupRun(
+        key,
+        run,
+        { mode: "steer", debounceMs: 0 },
+        "none",
+        async (turn) => {
+          turns.push({ prompt: turn.prompt, grant: turn.run.skillLibraryAuthoring });
+        },
+      );
+      expect(queued).toBe(true);
+      const input = run.controllerInput!;
+      ownedInputs.push(input);
+      input.steer = { behindEarlierInput: true, retry: async () => undefined as never };
+    }
+    active.complete();
+    for (const run of runs) {
+      await run.controllerInput!.settlement.promise;
+      await run.controllerInput!.claim?.settlement.promise;
+    }
+    expect(turns).toHaveLength(testCase.turns);
+    expect(turns.map(({ prompt }) => prompt).join("\n")).toMatch(/app message 0.*app message 1/s);
+    if (testCase.turns === 2) {
+      expect(turns.map(({ grant }) => grant)).toEqual(testCase.grants);
+    }
+  });
   it("does not replay a selected input when asynchronous source adoption fails", async () => {
     const run = source("do once");
     const settled = createDeferredCore();
@@ -639,6 +710,27 @@ describe("early source injection custody", () => {
     injection.finish(false);
     active.complete();
     await releaseClaim(await waiting);
+  });
+
+  it("lets a live app message pass a helper completion the running turn declined", async () => {
+    const active = activeOperation("busy-turn");
+    const completion = reserveSource({ reservationId: "helper-completion" });
+    const live = source("live app message");
+    const steer = reserveSteerCandidate(
+      key,
+      live,
+      { mode: "steer", debounceMs: 0 },
+      async () => {},
+    );
+    const input = live.controllerInput!;
+    input.steer = { behindEarlierInput: true, retry: async () => undefined as never };
+    const attempt = inject(completion);
+    await expect(attempt.admit()).resolves.toBe(true);
+    attempt.finish(false);
+    await expect(steer?.admit()).resolves.toBe("steer");
+    expect(mustWaitBehindEarlierInput(input)).toBe(false);
+    steer?.fallback();
+    active.complete();
   });
 
   it("claims an earlier source while a later injection awaits its reservation", async () => {

@@ -532,6 +532,8 @@ export type SessionControllerInput = {
   queuedBehindStuckRun?: true;
   steer?: {
     timing?: ReplyBackendQueueMessageOptions["steeringTiming"];
+    /** Queue instead of steering past an earlier user message that is still waiting. */
+    behindEarlierInput?: true;
     requestedAtSequence?: number;
     retry: (
       target: ReplyMessageInjectionTarget,

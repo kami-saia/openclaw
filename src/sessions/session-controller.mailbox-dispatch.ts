@@ -3,7 +3,10 @@ import {
   resolveFollowupDeliveryStorageKey,
 } from "../auto-reply/reply/queue/delivery-context.js";
 import { runOutsideAdmittedTurnScopes } from "../auto-reply/reply/queue/drain-admission-scope.js";
-import { requiresIndividualCollectDrain } from "../auto-reply/reply/queue/envelope.js";
+import {
+  requiresIndividualCollectDrain,
+  resolveSkillAuthoringShareKey,
+} from "../auto-reply/reply/queue/envelope.js";
 import { updateFollowupRetryHeartbeatsWithCustody } from "../auto-reply/reply/queue/pre-adoption-heartbeat.js";
 import {
   FollowupRunDeferredError,
@@ -142,13 +145,20 @@ function selectSessionControllerMailbox(
   }
   let sources = first.source ? [first.source] : [];
   const isSummary = !priority && first.source !== undefined && summaries.includes(first.source);
+  // fork(steering): app messages the running turn could not take answer in one turn.
+  // The delivery key below pins the requester, profile and scopes; the share key pins the
+  // skill grant, so an input without one never runs under another input's grant.
+  const groupsAppInput =
+    !isSummary && first.policy.mode === "steer" && first.steer?.behindEarlierInput === true;
+  const runsAlone = (source: FollowupRun) =>
+    requiresIndividualCollectDrain(source, { sharesSkillAuthoring: groupsAppInput });
   const prepareDelivery = Boolean(
     !priority &&
     first.source &&
     !first.ready &&
     !first.task &&
-    !requiresIndividualCollectDrain(first.source) &&
-    (isSummary || first.policy.mode === "collect"),
+    !runsAlone(first.source) &&
+    (isSummary || groupsAppInput || first.policy.mode === "collect"),
   );
   if (prepareDelivery && first.source) {
     const context = resolveFollowupDeliveryStorageKey(first.source);
@@ -167,9 +177,13 @@ function selectSessionControllerMailbox(
         input.ready ||
         input.task ||
         input.policy.mode !== first.policy.mode ||
+        (groupsAppInput &&
+          (!input.steer?.behindEarlierInput ||
+            resolveSkillAuthoringShareKey(candidate) !==
+              resolveSkillAuthoringShareKey(first.source))) ||
         input.withdrawalHolds ||
         !matchesGateway(input) ||
-        requiresIndividualCollectDrain(candidate) ||
+        runsAlone(candidate) ||
         resolveFollowupDeliveryStorageKey(candidate) !== context
       ) {
         break;
