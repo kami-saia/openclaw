@@ -562,6 +562,11 @@ export async function runEmbeddedAttemptPromptPhase(
         },
         onModelRequest: preparedStreamRuntime.cache.onModelRequest,
         measureRequestBoundaryCompaction: preparedStreamRuntime.measureRequestBoundaryCompaction,
+        onQueuedInputSaved: () => {
+          stopAcceptingSteerMessages();
+          // Later input now waits for the restarted attempt instead of this closed one.
+          attempt.replyOperation?.detachBackend(preparedStreamRuntime.stream.queueHandle);
+        },
         recordPrepWait: input.setup.recordPrepWait,
         startProviderRequestPreparation: preparedStreamRuntime.startProviderRequestPreparation,
         normalizeToolCallIds: preparedStreamRuntime.normalizeToolCallIds,

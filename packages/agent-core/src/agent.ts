@@ -9,6 +9,7 @@ import type {
   ThinkingBudgets,
   Transport,
 } from "@openclaw/llm-core";
+import { commitInputMessages } from "./agent-loop-steering.js";
 import { runAgentLoop } from "./agent-loop.js";
 import { TranscriptNotContinuableError } from "./errors.js";
 import {
@@ -17,13 +18,18 @@ import {
   getInternalToolRepeatPolicy,
   getInternalToolTurnCompletion,
   setInternalBeforeRequest,
+  setInternalQueuedInputCommitter,
 } from "./internal-hooks.js";
 import { isOpenClawSystemUpdateMessage } from "./operator-messages.js";
 import { PendingMessageQueue } from "./pending-message-queue.js";
 import { resolveAgentReasoningOption } from "./reasoning.js";
 import { type AgentCoreStreamRuntimeDeps, resolveAgentCoreStreamFn } from "./runtime-deps.js";
 import { ToolInterruptions, type ToolInterruptionResult } from "./tool-interruption.js";
-import { createToolRepeatState, type ToolRepeatState } from "./tool-repeat-guard.js";
+import {
+  createToolRepeatState,
+  resetToolRepeatState,
+  type ToolRepeatState,
+} from "./tool-repeat-guard.js";
 import {
   appendInterruptedTurnMessage,
   createFailureMessage,
@@ -135,6 +141,7 @@ export class Agent {
     promise: Promise<void>;
     resolve: () => void;
     abortController: AbortController;
+    config?: AgentLoopConfig;
   };
   public sessionId?: string;
   public thinkingBudgets?: ThinkingBudgets;
@@ -198,6 +205,7 @@ export class Agent {
     this.transport = options.transport ?? "auto";
     this.maxRetryDelayMs = options.maxRetryDelayMs;
     this.toolExecution = options.toolExecution ?? "parallel";
+    setInternalQueuedInputCommitter(this, (onSaved) => this.commitQueuedSteering(onSaved));
   }
 
   subscribe(
@@ -387,6 +395,8 @@ export class Agent {
         this.mutableState.systemPrompt,
         this.preparedSystemPrompt,
       );
+      const config = this.createLoopConfig(options);
+      this.activeRun.config = config;
       await runAgentLoop(
         messages,
         {
@@ -395,7 +405,7 @@ export class Agent {
           messages: this.mutableState.messages,
           tools: this.mutableState.tools.slice(),
         },
-        this.createLoopConfig(options),
+        config,
         (event) => this.processEvents(event),
         signal,
         this.streamFn,
@@ -423,6 +433,34 @@ export class Agent {
       this.mutableState.pendingToolCalls = new Set<string>();
       this.activeRun?.resolve();
       this.activeRun = undefined;
+    }
+  }
+
+  private async commitQueuedSteering(onSaved: () => void): Promise<void> {
+    const run = this.activeRun;
+    if (!run?.config) {
+      return;
+    }
+    const { signal } = run.abortController;
+    // Input that needs its own request, and anything behind it, stays queued for its host.
+    let batch = this.steeringQueue.drain({ joiningPrompt: true });
+    while (batch.length > 0 && !signal.aborted) {
+      await commitInputMessages(
+        batch,
+        { systemPrompt: "", messages: [] },
+        run.config,
+        (event) => this.processEvents(event),
+        [],
+        signal,
+        () => resetToolRepeatState(this.toolRepeatState),
+      );
+      if (this.steeringQueue.mode !== "all") {
+        break;
+      }
+      batch = this.steeringQueue.drain({ joiningPrompt: true });
+    }
+    if (!signal.aborted) {
+      onSaved();
     }
   }
 

@@ -715,7 +715,20 @@ test("queues a fresh follow-up while stopped preparation still owns the reply sl
 
 async function runNativeBurst(
   signal: AbortSignal,
-  options: { refuseFirst: false | "before-attempt" | "during-attempt" },
+  options: {
+    refuseFirst: false | "before-attempt" | "during-attempt";
+    /** How the turn is held while the burst arrives; a compaction restart detaches its backend. */
+    hold?: "memory-save" | "restart";
+    /** Decides how that hold ends. */
+    endPause?: (paused: {
+      operation: ReplyOperation;
+      backend: Parameters<ReplyOperation["attachBackend"]>[0];
+      runId: string;
+      sessionKey: string;
+      received: readonly unknown[];
+      request: (method: string, params: Record<string, unknown>) => Promise<{ ok: boolean }>;
+    }) => Promise<void> | void;
+  },
   check: (result: {
     received: Array<{ text: string; timing: string | undefined }>;
     texts: string[];
@@ -739,6 +752,8 @@ async function runNativeBurst(
   const attempted = createDeferred();
   const decline = createDeferred();
   let operation: ReplyOperation | undefined;
+  let backend: Parameters<ReplyOperation["attachBackend"]>[0] | undefined;
+  let firstRunId = "";
   let sessionKey: string | undefined;
   const { client, clients, getClientConnIds } = createRequestClients("openclaw-android");
   const request = { client, context: { getClientConnIds, broadcast: vi.fn() } };
@@ -751,7 +766,8 @@ async function runNativeBurst(
       return successfulChatTurn(runId, "Later turn.");
     }
     operation = expectDefined(replyOperation, "initial reply owner");
-    operation.attachBackend({
+    firstRunId = runId;
+    backend = {
       kind: "embedded",
       runId,
       supportsTranscriptCommitWait: true,
@@ -774,7 +790,8 @@ async function runNativeBurst(
           await injection?.userTurnTranscriptRecorder?.persistApproved();
         },
       },
-    });
+    };
+    operation.attachBackend(backend);
     started.resolve();
     await releaseRun.promise;
     return successfulChatTurn(runId, "Original work completed.");
@@ -797,6 +814,11 @@ async function runNativeBurst(
     const key = expectDefined(created.payload, "created session").key;
     sessionKey = key;
     await withinTest(started.promise, signal);
+    if (options.hold === "restart") {
+      expectDefined(operation, "running turn").detachBackend(expectDefined(backend, "backend"));
+    } else if (options.hold) {
+      expectDefined(operation, "running turn").setPhase("memory_flushing");
+    }
     for (const [index, message] of texts.entries()) {
       const idempotencyKey = "native-burst-" + index;
       const sent = await directSessionReq(
@@ -809,6 +831,21 @@ async function runNativeBurst(
         await withinTest(expectDefined(settled.get(idempotencyKey), "dispatch").promise, signal);
         refusing = false;
       }
+    }
+    if (options.endPause) {
+      await vi.waitFor(() => {
+        for (const id of settled.keys()) {
+          expect(rpcSourceTesting.get(id)?.input.injection).toBeDefined();
+        }
+      }, 10_000);
+      await options.endPause({
+        operation: expectDefined(operation, "paused turn"),
+        backend: expectDefined(backend, "paused backend"),
+        runId: firstRunId,
+        sessionKey: key,
+        received,
+        request: (method, params) => directSessionReq(method, params, request),
+      });
     }
     if (options.refuseFirst === "during-attempt") {
       await withinTest(attempted.promise, signal);
@@ -883,6 +920,71 @@ test.for(["before-attempt", "during-attempt"] as const)(
         const positions = texts.map((text) => later[0]?.indexOf(text) ?? -1);
         expect(positions).not.toContain(-1);
         expect(positions).toEqual(positions.toSorted((left, right) => left - right));
+      },
+    );
+  },
+);
+
+test.for(["memory-save", "restart"] as const)(
+  "steers a native app burst sent during a %s once the turn resumes",
+  async (hold, { signal }) => {
+    await runNativeBurst(
+      signal,
+      {
+        refuseFirst: false,
+        hold,
+        endPause: ({ operation, backend, received }) => {
+          expect(received).toEqual([]);
+          if (hold === "restart") {
+            operation.attachBackend({ ...backend });
+          } else {
+            operation.setPhase("running");
+          }
+        },
+      },
+      ({ received, texts, sessionKey, later }) => {
+        expect(received).toEqual(
+          texts.map((text) => ({ text: expect.stringContaining(text), timing: undefined })),
+        );
+        expect(getFollowupQueueDepth(sessionKey)).toBe(0);
+        expect(later).toEqual([]);
+      },
+    );
+  },
+);
+
+test.for([
+  { target: "session", hold: "memory-save" },
+  { target: "run", hold: "memory-save" },
+  { target: "session", hold: "restart" },
+  { target: "run", hold: "restart" },
+] as const)(
+  "keeps a native app burst sent during a $hold when Stop names the $target",
+  async ({ target, hold }, { signal }) => {
+    await runNativeBurst(
+      signal,
+      {
+        refuseFirst: false,
+        hold,
+        endPause: async ({ operation, runId, sessionKey, request }) => {
+          const stopped =
+            target === "session"
+              ? await request("sessions.abort", { key: sessionKey })
+              : await request("chat.abort", { sessionKey, runId });
+          expect(stopped).toMatchObject({ ok: true });
+          expect(operation.result).toMatchObject({ kind: "aborted", code: "aborted_by_user" });
+        },
+      },
+      async ({ received, texts, sessionKey, later, finishFirstTurn, readPending }) => {
+        expect(received).toEqual([]);
+        expect(getFollowupQueueDepth(sessionKey)).toBe(texts.length);
+        finishFirstTurn();
+        await vi.waitFor(() => expect(getFollowupQueueDepth(sessionKey)).toBe(0), 10_000);
+        await vi.waitFor(async () => expect((await readPending()).items).toEqual([]), 10_000);
+        expect(later).toHaveLength(1);
+        for (const text of texts) {
+          expect(later[0]?.split(text)).toHaveLength(2);
+        }
       },
     );
   },

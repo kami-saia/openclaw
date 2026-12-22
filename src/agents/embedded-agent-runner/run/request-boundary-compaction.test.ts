@@ -23,12 +23,14 @@ import {
   resetGlobalHookRunner,
 } from "../../../plugins/hook-runner-global.js";
 import { createMockPluginRegistry } from "../../../plugins/hooks.test-helpers.js";
+import { resolveReplyMessageInjectionFailure } from "../../../sessions/session-controller.message-injection-failure.js";
 import {
   createUserTurnTranscriptRecorder,
   type UserTurnTranscriptRecorder,
 } from "../../../sessions/user-turn-transcript.js";
 import { readModelPromptProjection } from "../../../sessions/user-turn-transcript.message.js";
 import { CONTEXT_OVERFLOW_ERROR_MESSAGE } from "../../../shared/assistant-error-format.js";
+import { createDeferredCore } from "../../../shared/deferred.js";
 import { loadBundledPluginFacade } from "../../../test-utils/bundled-plugin-public-surface.js";
 import {
   registerProviderPlugin,
@@ -80,6 +82,8 @@ import {
 } from "../session-prompt-state.js";
 import { normalizeMessagesForLlmBoundary } from "./attempt-llm-boundary.js";
 import { submitEmbeddedAttemptPrompt } from "./attempt-prompt-submit.js";
+import { steerActiveSessionWithOptionalDeliveryWait } from "./attempt-queue-message.js";
+import { withEmbeddedAttemptSteeringAdmission } from "./attempt-steering-admission.js";
 import { removeTrailingRequestBoundaryCompactedMessage } from "./attempt-transcript-helpers.js";
 import { resolvePersistedRequestAnchor } from "./preemptive-compaction.js";
 import {
@@ -369,6 +373,7 @@ async function fixture(
     persistToolResultProjections?: () => Promise<void>;
     replayCurrentTranscript?: true | "with_tool_failure_instruction";
     beforeBoundaryCompaction?: () => Promise<string>;
+    onQueuedInputSaved?: () => void;
     projectedHistory?: true;
   } = {},
 ) {
@@ -476,6 +481,7 @@ async function fixture(
       activeSession: session,
       contextTokenBudget,
       ...(boundary ? { compactBeforeRequest: boundary } : {}),
+      onQueuedInputSaved: options.onQueuedInputSaved,
       images: [],
       modelPrompt: prompt,
       transcriptPrompt: prompt,
@@ -888,6 +894,239 @@ describe("history guard compaction at the request boundary", () => {
         ),
     ).toHaveLength(1);
   });
+
+  it.each(["saved turn", "turn without a saved message", "Stop"] as const)(
+    "handles messages steered during a memory checkpoint before a restart: %s",
+    async (scenario) => {
+      const { scope, writer } = await stored();
+      await writer.appendMessageAsync({ role: "user", content: "Earlier archive", timestamp: 1 });
+      await writer.appendMessageAsync(
+        createAssistant(guardModel, "Old detail. ".repeat(3_500), "stop", 8_100),
+      );
+      const recorder =
+        scenario === "turn without a saved message"
+          ? undefined
+          : createUserTurnTranscriptRecorder({
+              target: { ...scope, sessionEntry: undefined },
+              input: {
+                text: "Continue this request",
+                timestamp: 2,
+                idempotencyKey: "steered-restart:user",
+              },
+            });
+      await recorder?.stageApproved!({ runId: "steered-restart", assertCurrent: () => {} });
+      const limits = { maxBytes: 65_536, maxEvents: 1_000 };
+      const steered = ["steered first", "steered second"];
+      const firstManager = await open(scope, limits);
+      const active: { session?: AgentSession } = {};
+      const onQueuedInputSaved = vi.fn(() => {
+        expect(expectDefined(active.session, "session").agent.hasQueuedMessages()).toBe(false);
+      });
+      const first = await fixture({
+        history: guardSessionManager(firstManager, {
+          runId: "steered-restart",
+          preparedUserTurnMessage: await recorder?.resolveMessage(),
+          preparedUserTurnTranscriptRecorder: recorder,
+        }),
+        model: guardModel,
+        settingsManager: settings(),
+        recorder,
+        ...(recorder ? { replayCurrentTranscript: true as const } : {}),
+        initialHistoryGuard: true,
+        onQueuedInputSaved,
+        beforeBoundaryCompaction: async () => {
+          for (const text of steered) {
+            await expectDefined(active.session, "session").steer(text);
+          }
+          return "flushed";
+        },
+      });
+      active.session = first.session;
+      first.session.agent.steeringMode = "all";
+      first.onModelRequest.mockImplementation((requestModel, context) => ({
+        previousRequest: resolvePersistedRequestAnchor(context.messages, requestModel),
+      }));
+      if (scenario === "Stop") {
+        first.session.subscribe((event) => {
+          if (event.type === "compaction_end") {
+            first.session.agent.abort();
+          }
+        });
+      }
+      replies = ["summary"];
+      await first.submit("Continue this request").catch(() => undefined);
+      const savedTexts = async () => {
+        const entries = JSON.stringify((await SessionManager.openAsync(scope)).getEntries());
+        return steered.map((text) => entries.split(text).length - 1);
+      };
+      if (scenario !== "saved turn") {
+        expect(completedCompactions(first.events)).toHaveLength(1);
+        expect(onQueuedInputSaved).not.toHaveBeenCalled();
+        await expect(savedTexts()).resolves.toEqual([0, 0]);
+        return;
+      }
+      expect(completedCompactions(first.events)).toHaveLength(1);
+      expect(onQueuedInputSaved).toHaveBeenCalledOnce();
+      await removeTrailingRequestBoundaryCompactedMessage({
+        activeSession: first.session,
+        sessionManager: firstManager,
+      });
+      first.session.dispose();
+      const second = await fixture({
+        history: await open(scope, limits),
+        model: guardModel,
+        settingsManager: settings(),
+        recorder,
+        replayCurrentTranscript: true,
+        initialHistoryGuard: true,
+      });
+      replies = ["done"];
+      await second.submit("Continue this request");
+      expect(requests.map(isSummaryRequest)).toEqual([true, false]);
+      const request = JSON.stringify(requests.at(-1));
+      expect(steered.map((text) => request.split(text).length - 1)).toEqual([1, 1]);
+      expect(request.split("Continue this request")).toHaveLength(2);
+      expect(request.indexOf("Continue this request")).toBeLessThan(request.indexOf(steered[0]!));
+      expect(request.indexOf(steered[0]!)).toBeLessThan(request.indexOf(steered[1]!));
+      await expect(savedTexts()).resolves.toEqual([1, 1]);
+    },
+  );
+
+  it.each([
+    { name: "a failed save", messages: ["one", "two", "three"], saved: ["one"] },
+    { name: "audio first", messages: ["audio", "two"], saved: [] },
+    { name: "audio last", messages: ["one", "audio"], saved: ["one"] },
+    { name: "a late admission", messages: ["one", "two", "late"], saved: ["one", "two"] },
+    { name: "Stop after the save", messages: ["one", "two", "late"], saved: ["one", "two"] },
+  ])(
+    "gives each message steered before a restart one destination: $name",
+    async ({ name, messages, saved }) => {
+      const { scope, writer } = await stored();
+      await writer.appendMessageAsync({ role: "user", content: "Earlier archive", timestamp: 1 });
+      await writer.appendMessageAsync(
+        createAssistant(guardModel, "Old detail. ".repeat(3_500), "stop", 8_100),
+      );
+      const recorder = createUserTurnTranscriptRecorder({
+        target: { ...scope, sessionEntry: undefined },
+        input: {
+          text: "Continue this request",
+          timestamp: 2,
+          idempotencyKey: "steered-destination:user",
+        },
+      });
+      await recorder.stageApproved!({ runId: "steered-destination", assertCurrent: () => {} });
+      const limits = { maxBytes: 65_536, maxEvents: 1_000 };
+      const label = (text: string) => "steered message " + text;
+      const releaseLate = createDeferredCore();
+      const outcomes: Array<Promise<string>> = [];
+      const active: { stop?: () => void; steer?: () => Promise<void>; abort?: () => void } = {};
+      const f = await fixture({
+        history: guardSessionManager(await open(scope, limits), {
+          runId: "steered-destination",
+          preparedUserTurnMessage: await recorder.resolveMessage(),
+          preparedUserTurnTranscriptRecorder: recorder,
+        }),
+        model: guardModel,
+        settingsManager: settings(),
+        recorder,
+        replayCurrentTranscript: true,
+        initialHistoryGuard: true,
+        onQueuedInputSaved: () => {
+          active.stop?.();
+          if (name === "Stop after the save") {
+            active.abort?.();
+          }
+          releaseLate.resolve();
+        },
+        beforeBoundaryCompaction: async () => {
+          await active.steer?.();
+          return "flushed";
+        },
+      });
+      const { session } = f;
+      session.agent.steeringMode = "all";
+      active.abort = () => session.agent.abort();
+      f.onModelRequest.mockImplementation((requestModel, context) => ({
+        previousRequest: resolvePersistedRequestAnchor(context.messages, requestModel),
+      }));
+      if (name === "a failed save") {
+        const append = f.sessionManager.appendMessageAsync.bind(f.sessionManager);
+        vi.spyOn(f.sessionManager, "appendMessageAsync").mockImplementation((message, options) =>
+          JSON.stringify(message).includes(label("two"))
+            ? Promise.reject(new Error("transcript append failed"))
+            : append(message, options),
+        );
+      }
+      withEmbeddedAttemptSteeringAdmission(session, new AbortController().signal, (admission) => {
+        active.stop = admission.stop;
+        active.steer = async () => {
+          for (const text of messages) {
+            const queued = createDeferredCore();
+            let accepted = false;
+            outcomes.push(
+              steerActiveSessionWithOptionalDeliveryWait(
+                session,
+                label(text),
+                {
+                  waitForTranscriptCommit: true,
+                  onQueueAccepted: (value) => {
+                    accepted = value;
+                    queued.resolve();
+                  },
+                  ...(text === "audio"
+                    ? {
+                        media: [
+                          {
+                            url: "media://inbound/clip.wav",
+                            contentType: "audio/wav",
+                            nativeAudio: true as const,
+                          },
+                        ],
+                      }
+                    : {}),
+                },
+                undefined,
+                () => admission.accepting,
+                undefined,
+                text === "late" ? () => releaseLate.promise : undefined,
+                undefined,
+                admission,
+              ).then(
+                () => "saved",
+                (error: unknown) =>
+                  resolveReplyMessageInjectionFailure(error, { accepted })?.status ?? "unknown",
+              ),
+            );
+            if (text !== "late") {
+              await queued.promise;
+            }
+          }
+        };
+      });
+      replies = ["summary"];
+      await f.submit("Continue this request").catch(() => undefined);
+      active.stop?.();
+      releaseLate.resolve();
+      // A rejected steer returns to the follow-up queue; an unconfirmed one is never replayed.
+      await expect(Promise.all(outcomes)).resolves.toEqual(
+        messages.map((text) =>
+          saved.includes(text)
+            ? "saved"
+            : name === "a failed save" && text === "two"
+              ? "indeterminate"
+              : "rejected",
+        ),
+      );
+      expect(session.agent.hasQueuedMessages()).toBe(false);
+      const entries = JSON.stringify((await SessionManager.openAsync(scope)).getEntries());
+      expect(messages.map((text) => entries.split(label(text)).length - 1)).toEqual(
+        messages.map((text) => (saved.includes(text) ? 1 : 0)),
+      );
+      expect(saved.map((text) => entries.indexOf(label(text)))).toEqual(
+        saved.map((text) => entries.indexOf(label(text))).toSorted((a, b) => a - b),
+      );
+    },
+  );
 
   it("checks for a trailing boundary error without copying loaded history", async () => {
     const { scope, writer } = await stored();

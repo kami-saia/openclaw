@@ -80,6 +80,27 @@ export function getInternalBeforeRequest(owner: object): InternalBeforeRequestHo
   return beforeRequestByOwner.get(owner);
 }
 
+/**
+ * fork(steering): saves queued steering into the running turn before its host restarts it.
+ * Calls onSaved in the same step the queue is read as empty, so nothing slips in between.
+ */
+export type InternalQueuedInputCommitter = (onSaved: () => void) => Promise<void>;
+
+const queuedInputCommitterByAgent = new WeakMap<object, InternalQueuedInputCommitter>();
+
+export function setInternalQueuedInputCommitter(
+  agent: object,
+  commit: InternalQueuedInputCommitter,
+): void {
+  queuedInputCommitterByAgent.set(agent, commit);
+}
+
+export function getInternalQueuedInputCommitter(
+  agent: object,
+): InternalQueuedInputCommitter | undefined {
+  return queuedInputCommitterByAgent.get(agent);
+}
+
 type InternalToolTurnCompletionHook = NonNullable<AgentLoopConfig["completesToolTurn"]>;
 
 const toolTurnCompletionByAgent = new WeakMap<object, InternalToolTurnCompletionHook>();

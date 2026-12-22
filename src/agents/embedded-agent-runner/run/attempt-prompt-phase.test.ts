@@ -99,6 +99,25 @@ describe("runEmbeddedAttemptPromptPhase", () => {
     );
   });
 
+  it("closes steering and releases its backend once queued input is saved", async () => {
+    const { input, order, promptState } = createFixture({ pendingImageCount: 0 });
+    const queueHandle = {} as typeof input.preparedStreamRuntime.stream.queueHandle;
+    Object.assign(input.preparedStreamRuntime.stream, { queueHandle });
+    const detachBackend = vi.fn(() => order.push("detach"));
+    Object.assign(input.attempt, { replyOperation: { detachBackend } });
+    mocks.submitPrompt.mockImplementationOnce(async (submission: PromptSubmissionCall) => {
+      order.push("saved");
+      submission.onQueuedInputSaved?.();
+      order.push("restart");
+    });
+
+    await runEmbeddedAttemptPromptPhase(input, promptState);
+
+    expect(detachBackend).toHaveBeenCalledExactlyOnceWith(queueHandle);
+    const saved = order.indexOf("saved");
+    expect(order.slice(saved, saved + 4)).toEqual(["saved", "stop-steering", "detach", "restart"]);
+  });
+
   it.each([
     { enabled: false, trigger: "user", operation: "attempt" },
     { enabled: true, trigger: "memory", operation: "attempt" },

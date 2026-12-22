@@ -1,10 +1,12 @@
 import { withProviderAcceptanceObserver } from "@openclaw/ai/transports";
 import type { StreamFn } from "openclaw/plugin-sdk/agent-core";
+import { getInternalQueuedInputCommitter } from "../../../../packages/agent-core/src/internal-hooks.js";
 import { captureSessionModelContextView } from "../../../config/sessions/session-model-context-view.js";
 import {
   runWithSessionSourceScope,
   type SessionSourceAssertion,
 } from "../../../config/sessions/session-source-authority.js";
+import { formatErrorMessage } from "../../../infra/errors.js";
 import type { ImageContent, UserMessage } from "../../../llm/types.js";
 import { isRecordedAudioFact, readPersistedMediaFacts } from "../../../media/media-facts.js";
 import { readUnsentTurnRecordings } from "../../../sessions/reply-operation-steered-input.js";
@@ -28,6 +30,7 @@ import {
   TOOL_FAILURE_INSTRUCTION,
   turnHoldsToolFailureInstruction,
 } from "../../tool-outcome-instructions.js";
+import { log } from "../logger.js";
 import {
   declarePromptHistoryRewrite,
   recordAggregateTruncation,
@@ -102,6 +105,8 @@ export async function submitEmbeddedAttemptPrompt(input: {
   contextTokenBudget: number;
   compactBeforeRequest?: ReturnType<typeof createRequestBoundaryCompaction>;
   measureRequestBoundaryCompaction?: (compact: () => Promise<void>) => Promise<void>;
+  /** Queued steering is saved and this attempt restarts: later input belongs to the next one. */
+  onQueuedInputSaved?: () => void;
   /** The switch view this attempt opens its model's run with; its replies record it. */
   contextHandoff?: { record: ContextHandoffRecord; runId: string };
   images: ImageContent[];
@@ -179,6 +184,27 @@ export async function submitEmbeddedAttemptPrompt(input: {
       : []),
   ];
   const { recordPrepWait } = input;
+  // fork(steering): the restarted attempt rereads the transcript, so input accepted during the
+  // compaction must be there. Only a keyed turn replays in place; any other restart treats a
+  // trailing user message as an orphan and may drop it, so there the input is requeued as before.
+  const saveQueuedInputBeforeRestart = async () => {
+    const { onQueuedInputSaved } = input;
+    if (
+      !onQueuedInputSaved ||
+      attempt.skipPreparedUserTurnMessage ||
+      input.runtimeOnly ||
+      persistedUserTurnKey(userTurnRecorder) === undefined
+    ) {
+      return;
+    }
+    try {
+      await getInternalQueuedInputCommitter(activeSession.agent)?.(onQueuedInputSaved);
+    } catch (error) {
+      log.warn(
+        "failed to save queued steering before a compaction restart: " + formatErrorMessage(error),
+      );
+    }
+  };
   let promptSubmissionStartedAt: number | undefined;
   let agentLoopStartedAt: number | undefined;
   let agentLoopContextStartedAt: number | undefined;
@@ -251,9 +277,16 @@ export async function submitEmbeddedAttemptPrompt(input: {
               );
               assertRequestCurrent();
             };
-            await (measureRequestBoundaryCompaction
-              ? measureRequestBoundaryCompaction(compact)
-              : compact());
+            try {
+              await (measureRequestBoundaryCompaction
+                ? measureRequestBoundaryCompaction(compact)
+                : compact());
+            } catch (error) {
+              if (error instanceof RequestBoundaryCompactedSignal) {
+                await saveQueuedInputBeforeRestart();
+              }
+              throw error;
+            }
           }
           assertRequestCurrent();
           input.assertHostActive?.();

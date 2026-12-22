@@ -27,6 +27,7 @@ import {
   attachInternalToolExecutionPreparer,
   attachInternalToolResultAcknowledgement,
   attachInternalToolResultProvenance,
+  getInternalQueuedInputCommitter,
   getInternalToolResultProvenance,
 } from "./internal-hooks.js";
 import type { AssistantMessage, Context, Message } from "./llm.js";
@@ -112,6 +113,44 @@ describe("Agent lifecycle and continuation", () => {
       }),
     );
   });
+
+  it.each([
+    { mode: "all" as const, withdraw: false, saved: 2, left: false },
+    { mode: "all" as const, withdraw: true, saved: 1, left: false },
+    { mode: "one-at-a-time" as const, withdraw: false, saved: 1, left: true },
+  ])(
+    "saves queued steering before a host restart (mode=$mode, withdraw=$withdraw)",
+    async ({ mode, withdraw, saved, left }) => {
+      const steered = ["first", "second"].map((content): AgentMessage => ({
+        role: "user",
+        content,
+        timestamp: 2,
+      }));
+      const onSaved = vi.fn();
+      const agent: Agent = new Agent({
+        initialState: { model },
+        steeringMode: mode,
+        streamFn: async () => {
+          for (const message of steered) {
+            agent.steer(message);
+          }
+          await getInternalQueuedInputCommitter(agent)?.(onSaved);
+          throw new Error("host restart");
+        },
+      });
+      agent.subscribe((event) => {
+        if (withdraw && event.type === "message_start" && event.message === steered[0]) {
+          agent.cancelSteeringMessage((message) => message === steered[1]);
+        }
+      });
+      await agent.prompt("start");
+      expect(onSaved).toHaveBeenCalledOnce();
+      expect(agent.state.messages.filter((message) => steered.includes(message))).toEqual(
+        steered.slice(0, saved),
+      );
+      expect(agent.hasQueuedMessages()).toBe(left);
+    },
+  );
 
   it("keeps caller messages isolated for continuations", async () => {
     const context: AgentContext = { systemPrompt: "", messages: [makeResult()] };

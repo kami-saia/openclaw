@@ -33,6 +33,7 @@ import {
   getSessionControllerEntryForOperation,
   isCurrentSessionControllerOperation,
   isReplyOperationCleanupExhausted,
+  waitForPausedReplyBackend,
   waitForReplyOperationBackend,
 } from "../../sessions/session-controller.state.js";
 import { supersedeReplyPlanFollowup } from "../../sessions/session-controller.stop-runtime.js";
@@ -256,19 +257,24 @@ export async function runActiveReplySteer(
     if (params.steeringIntent?.kind === "new-execution") {
       return await fallback("execution-settings-changed");
     }
+    const sourceSignal = resolveFollowupAbortSignal(followupRun);
     if (
       !activeReplyOperation ||
       !isCurrentOwner() ||
-      !(await waitForReplyOperationBackend(
-        activeReplyOperation,
-        resolveFollowupAbortSignal(followupRun),
-      )) ||
+      !(
+        (await waitForReplyOperationBackend(activeReplyOperation, sourceSignal)) ||
+        (await waitForPausedReplyBackend(activeReplyOperation, backendAtArrival, sourceSignal))
+      ) ||
       !isCurrentOwner()
     ) {
       return await fallback("reply-owner-ended");
     }
     const steerSessionId = activeReplyOperation.sessionId;
-    if (!backendAtArrival) {
+    // A paused backend yields no target at arrival. Take one from that backend only.
+    if (
+      !backendAtArrival ||
+      (!injectionTarget && activeController?.attachment?.backend === backendAtArrival)
+    ) {
       injectionTarget = captureReplyMessageInjectionTarget(activeReplyOperation);
     }
     if (!injectionTarget) {

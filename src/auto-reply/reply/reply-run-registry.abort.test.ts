@@ -24,7 +24,11 @@ import {
   isSessionRunActive,
   isSessionRunActiveForKey,
 } from "../../sessions/session-controller.queries.js";
-import { waitForReplyOperationBackend } from "../../sessions/session-controller.state.js";
+import {
+  getAttachedBackendAttachment,
+  waitForPausedReplyBackend,
+  waitForReplyOperationBackend,
+} from "../../sessions/session-controller.state.js";
 import { clearReplyRunForResetBySessionId } from "../../sessions/session-controller.stop-runtime.js";
 import { testing } from "../../sessions/session-controller.test-support.js";
 import { createTestReplyOperation } from "./reply-run-registry.test-helpers.js";
@@ -267,6 +271,56 @@ describe("reply operation backend readiness", () => {
       operation.complete();
     }
   });
+
+  it.each(["memory_flushing", "preflight_compacting"] as const)(
+    "waits for the same backend to resume after %s",
+    async (pause) => {
+      const { operation } = createRunningOperation();
+      const settled = vi.fn();
+      try {
+        const attached = getAttachedBackendAttachment(operation);
+        operation.setPhase(pause);
+        const resumed = waitForPausedReplyBackend(operation, attached).then(settled);
+        // One pause can follow another before the waiter gets to run.
+        operation.setPhase("running");
+        operation.setPhase("preflight_compacting");
+        await new Promise(setImmediate);
+        expect(settled).not.toHaveBeenCalled();
+        operation.setPhase("running");
+        await resumed;
+        expect(settled).toHaveBeenCalledExactlyOnceWith(true);
+      } finally {
+        operation.complete();
+      }
+    },
+  );
+
+  it.each(["Stop", "completion", "finalization", "yield", "detach", "replacement"] as const)(
+    "releases input waiting for a paused backend on %s",
+    async (change) => {
+      const { operation, backend } = createRunningOperation();
+      const attached = getAttachedBackendAttachment(operation);
+      operation.setPhase("memory_flushing");
+      const resumed = waitForPausedReplyBackend(operation, attached);
+      if (change === "Stop") {
+        operation.abortByUser();
+      } else if (change === "finalization") {
+        operation.freezeAbort();
+      } else if (change === "yield") {
+        operation.yield();
+      } else if (change === "completion") {
+        operation.complete();
+      } else {
+        operation.detachBackend(backend);
+        if (change === "replacement") {
+          operation.attachBackend({ kind: "embedded", cancel: vi.fn() });
+          operation.setPhase("running");
+        }
+      }
+      await expect(resumed).resolves.toBe(false);
+      operation.complete();
+    },
+  );
 
   it("does not let a captured old attachment select its owner's recovery backend", async () => {
     const { operation, backend } = createRunningOperation();

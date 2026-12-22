@@ -25,6 +25,7 @@ const controllerState = resolveGlobalSingleton(Symbol.for("openclaw.sessionContr
   operationsByUpstreamAbortSignal: new WeakMap<AbortSignal, ReplyOperation>(),
   producerCompletionByOperation: new WeakMap<ReplyOperation, Promise<unknown>>(),
   backendReadyByOperation: new WeakMap<ReplyOperation, Deferred>(),
+  pausedBackendWaitByOperation: new WeakMap<ReplyOperation, Deferred>(),
   messageAdmissionsByAttachment: new WeakMap<object, Map<string, ReplyMessageInjectionAttempt>>(),
   afterClearByOperation: new WeakMap<ReplyOperation, ReplyOperationAfterClear>(),
   successorBarrierStartsByOperation: new WeakMap<ReplyOperation, Set<() => void>>(),
@@ -50,6 +51,7 @@ export const backendRunIdsByOperation = controllerState.backendRunIdsByOperation
 export const operationsByUpstreamAbortSignal = controllerState.operationsByUpstreamAbortSignal;
 export const producerCompletionByOperation = controllerState.producerCompletionByOperation;
 export const backendReadyByOperation = controllerState.backendReadyByOperation;
+export const pausedBackendWaitByOperation = controllerState.pausedBackendWaitByOperation;
 export const messageAdmissionsByAttachment = controllerState.messageAdmissionsByAttachment;
 export const afterClearByOperation = controllerState.afterClearByOperation;
 export const successorBarrierStartsByOperation = controllerState.successorBarrierStartsByOperation;

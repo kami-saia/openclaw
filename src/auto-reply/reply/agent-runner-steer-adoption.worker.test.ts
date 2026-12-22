@@ -121,6 +121,96 @@ it("consumes human steering once after the same logical owner recovers its detac
   });
 });
 
+it("steers messages sent during a memory save once the turn resumes, in order", async () => {
+  await withOpenClawTestState({ scenario: "minimal" }, async () => {
+    const key = "agent:main:memory-save-steering";
+    const runs = ["first", "second"].map((prompt) => {
+      const run = createQueueTestRun({
+        prompt,
+        messageId: "memory-save-" + prompt,
+        originatingChannel: "webchat",
+      });
+      Object.assign(run.run, { agentId: "main", sessionKey: key, senderIsOwner: true });
+      return run;
+    });
+    const { operation, fingerprint } = await prepareOperation(expectDefined(runs[0], "first run"));
+    const delivered: string[] = [];
+    attachSteerBackend(operation, fingerprint, preparedDelivery(delivered));
+    operation.setPhase("memory_flushing");
+    const readiness = vi.spyOn(controllerState, "waitForReplyOperationBackend");
+    const followup = vi.fn(async () => {});
+    const states: ReplyOperationRunState[] = [{}, {}];
+    const steering = runs.map((run, index) => {
+      const pending = runActiveReplySteer(
+        createSteerParams(key, run, operation, {
+          opts: { runId: run.messageId },
+          replyOperationRunState: states[index],
+          runFollowup: followup,
+        }),
+      );
+      expectDefined(run.controllerInput, "steer source").steer = {
+        behindEarlierInput: true,
+        retry: async () => undefined,
+      };
+      return pending;
+    });
+    try {
+      await vi.waitFor(() => expect(readiness).toHaveBeenCalled());
+      expect(delivered).toEqual([]);
+      operation.setPhase("running");
+      await expect(Promise.all(steering)).resolves.toEqual(["handled", "handled"]);
+      expect(delivered).toEqual(["first", "second"]);
+      expect(states.map((state) => state.admission)).toEqual([
+        { status: "accepted", mode: "steer" },
+        { status: "accepted", mode: "steer" },
+      ]);
+      expect(followup).not.toHaveBeenCalled();
+    } finally {
+      readiness.mockRestore();
+      clearSessionQueues([key], "reset", getSessionControllerEntryForOperation(operation).target);
+      operation.complete();
+      await Promise.all(steering);
+    }
+  });
+});
+
+it("queues a message sent during a pause when another backend resumes the turn", async () => {
+  await withOpenClawTestState({ scenario: "minimal" }, async () => {
+    const key = "agent:main:paused-backend-replaced";
+    const run = createQueueTestRun({
+      prompt: "meant for the paused backend",
+      messageId: "paused-backend-input",
+      originatingChannel: "webchat",
+    });
+    Object.assign(run.run, { agentId: "main", sessionKey: key, senderIsOwner: true });
+    const { operation, fingerprint } = await prepareOperation(run);
+    const delivered: string[] = [];
+    attachSteerBackend(operation, fingerprint, preparedDelivery(delivered));
+    const paused = getSessionControllerEntryForOperation(operation).attachment?.backend?.handle;
+    operation.setPhase("memory_flushing");
+    const state: ReplyOperationRunState = {};
+    const steering = runActiveReplySteer(
+      createSteerParams(key, run, operation, {
+        opts: { runId: run.messageId },
+        replyOperationRunState: state,
+        runFollowup: vi.fn(async () => {}),
+      }),
+    );
+    try {
+      operation.detachBackend(expectDefined(paused, "paused backend"));
+      attachSteerBackend(operation, fingerprint, preparedDelivery(delivered));
+      await expect(steering).resolves.toBe("handled");
+      expect(delivered).toEqual([]);
+      expect(state.admission).toMatchObject({ status: "accepted", mode: "followup" });
+      expect(run.controllerInput?.phase).toBe("waiting");
+    } finally {
+      clearSessionQueues([key], "reset", getSessionControllerEntryForOperation(operation).target);
+      operation.complete();
+      await steering;
+    }
+  });
+});
+
 it("reports the wait of a steer the reply runner delivers", async () => {
   await withOpenClawTestState({ scenario: "minimal" }, async () => {
     const key = "agent:main:reply-runner-steer-wait";

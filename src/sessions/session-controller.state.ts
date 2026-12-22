@@ -11,6 +11,7 @@ import {
   type SessionStateValue,
 } from "../logging/diagnostic-session-state.js";
 import { normalizeAgentId, parseAgentSessionKey } from "../routing/session-key.js";
+import { createDeferredCore } from "../shared/deferred.js";
 import { notifyListeners } from "../shared/listeners.js";
 import { assertTurnAdmission } from "./session-controller.admission-rule.js";
 import {
@@ -673,6 +674,48 @@ export {
 
 export function finishReplyOperationBackend(operation: ReplyOperation): void {
   controllerStorage.backendReadyByOperation.get(operation)?.resolve();
+}
+
+/** Wakes input waiting for a paused turn; each waiter rereads the turn's state itself. */
+export function notifyPausedReplyBackend(operation: ReplyOperation): void {
+  const waiting = controllerStorage.pausedBackendWaitByOperation.get(operation);
+  controllerStorage.pausedBackendWaitByOperation.delete(operation);
+  waiting?.resolve();
+}
+
+/**
+ * fork(steering): a pause such as a memory save keeps the turn's backend attached, so input
+ * arriving meanwhile waits for that same backend instead of reading the turn as ended.
+ */
+export async function waitForPausedReplyBackend(
+  operation: ReplyOperation,
+  backend: ReturnType<typeof getAttachedBackendAttachment>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const key = operation.key;
+  for (;;) {
+    signal?.throwIfAborted();
+    const state = readSessionControllerOperationState(operation);
+    if (
+      !backend ||
+      !state ||
+      operation.key !== key ||
+      getAttachedBackendAttachment(operation) !== backend ||
+      operation.abortSignal.aborted ||
+      operation.result ||
+      operation.abortFrozen ||
+      state.phase === "yielded"
+    ) {
+      return false;
+    }
+    if (state.phase === "running") {
+      return true;
+    }
+    const waiting =
+      controllerStorage.pausedBackendWaitByOperation.get(operation) ?? createDeferredCore();
+    controllerStorage.pausedBackendWaitByOperation.set(operation, waiting);
+    await racePromiseWithAbortSignal(waiting.promise, signal);
+  }
 }
 
 export async function waitForReplyOperationBackend(

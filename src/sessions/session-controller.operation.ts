@@ -63,6 +63,7 @@ import {
   producerCompletionByOperation,
   prepareReplyRunKeyUpdate,
   recordOperationBackendRunId,
+  notifyPausedReplyBackend,
   getSessionControllerEntry,
   resolveReplyOperationAgentId,
   runAfterReplyOperationClear,
@@ -216,6 +217,9 @@ export function createReplyOperation(params: CreateReplyOperationParams): ReplyO
       notifyGatewayWorkMetricsChanged(owner.aliases);
     }
     notifyBackendReady();
+    if (installed) {
+      notifyPausedReplyBackend(operation);
+    }
     for (const effect of transition.effects) {
       if (effect === "activity") {
         recordActivity();
@@ -611,6 +615,7 @@ export function createReplyOperation(params: CreateReplyOperationParams): ReplyO
       currentSessionKey = update.sessionKey;
       owner = nextOwner;
       adoptReplyOperationController(operation, previousOwner, owner, target, mailboxClaim);
+      notifyPausedReplyBackend(operation);
       markProgress("reply_operation:session_key_adopted");
     },
     attachBackend(handle) {
@@ -636,6 +641,7 @@ export function createReplyOperation(params: CreateReplyOperationParams): ReplyO
         owner.attachment = { operation, backend };
       }
       notifyBackendReady();
+      notifyPausedReplyBackend(operation);
       if (controller.signal.aborted) {
         handle.cancel("superseded");
       }
@@ -652,6 +658,7 @@ export function createReplyOperation(params: CreateReplyOperationParams): ReplyO
         if (!("handle" in attachment) && attachment.projectSessionActive === undefined) {
           owner.attachment = undefined;
         }
+        notifyPausedReplyBackend(operation);
       }
     },
     freezeAbort() {
