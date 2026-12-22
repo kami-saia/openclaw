@@ -565,6 +565,18 @@ describe("controller mailbox scheduling", () => {
       turns: 2,
     },
     {
+      name: "a stale workspace check on the earlier message only",
+      grants: [
+        skillGrant({
+          assertWorkspaceCurrent: () => {
+            throw new Error("Skill authoring authority expired.");
+          },
+        }),
+        skillGrant(),
+      ],
+      turns: 2,
+    },
+    {
       name: "equal grants with different operator scopes",
       grants: [skillGrant(), skillGrant()],
       scopes: [["operator.admin"], ["operator.write"]],
