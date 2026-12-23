@@ -620,6 +620,88 @@ describe("controller mailbox scheduling", () => {
       expect(turns.map(({ grant }) => grant)).toEqual(testCase.grants);
     }
   });
+  const signIn = {};
+  const guestCeiling = {
+    kind: "send" as const,
+    profileId: "owner",
+    sessionKey: key,
+    tools: ["read"],
+    permission: "workspace" as const,
+    source: {
+      agentId: "main",
+      sessionId: "test",
+      lifecycleRevision: null,
+      creatorProfileId: "creator",
+      root: "/synthetic",
+    },
+  };
+  it.each([
+    {
+      name: "a participation ceiling on both",
+      owners: [signIn, signIn],
+      held: [true, true],
+      ceiling: guestCeiling,
+      turns: 2,
+    },
+    {
+      name: "their own permission from one sign-in",
+      owners: [signIn, signIn],
+      held: [true, true],
+      turns: 1,
+    },
+    { name: "permissions from different sign-ins", owners: [{}, {}], held: [true, true], turns: 2 },
+    {
+      name: "a permission only on the earlier message",
+      owners: [signIn, signIn],
+      held: [true, false],
+      turns: 2,
+    },
+    {
+      name: "a permission only on the later message",
+      owners: [signIn, signIn],
+      held: [false, true],
+      turns: 2,
+    },
+    {
+      name: "their own permission in collect mode",
+      owners: [signIn, signIn],
+      held: [true, true],
+      mode: "collect" as const,
+      turns: 2,
+    },
+  ])("answers queued app messages in $turns turn(s) with $name", async (testCase) => {
+    const active = activeOperation("app-permission-predecessor");
+    const prompts: string[] = [];
+    const runs = testCase.owners.map((owner, index) => {
+      const run = source("app message " + index);
+      run.operatorAuthority = createTestOperatorAuthority({
+        profileId: "owner",
+        scopes: ["operator.write"],
+        source: owner,
+        invocation: testCase.held[index] ? {} : undefined,
+        participationCeiling: testCase.ceiling,
+      });
+      return run;
+    });
+    for (const run of runs) {
+      const settings = { mode: testCase.mode ?? ("steer" as const), debounceMs: 0 };
+      expect(
+        enqueueFollowupRun(key, run, settings, "none", async (turn) => {
+          prompts.push(turn.prompt);
+        }),
+      ).toBe(true);
+      const input = run.controllerInput!;
+      ownedInputs.push(input);
+      input.steer = { behindEarlierInput: true, retry: async () => undefined as never };
+    }
+    active.complete();
+    for (const run of runs) {
+      await run.controllerInput!.settlement.promise;
+      await run.controllerInput!.claim?.settlement.promise;
+    }
+    expect(prompts).toHaveLength(testCase.turns);
+    expect(prompts.join("\n")).toMatch(/app message 0.*app message 1/s);
+  });
   it("does not replay a selected input when asynchronous source adoption fails", async () => {
     const run = source("do once");
     const settled = createDeferredCore();

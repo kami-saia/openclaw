@@ -165,13 +165,18 @@ const operatorAuthorityIdentities = resolveGlobalSingleton(
 
 export function resolveReplyOperatorAuthorityKey(
   authority: AdmittedRunOperatorAuthority | undefined,
+  options: { comparesInvocationPresence?: boolean } = {},
 ): string {
   if (!authority) {
     return "";
   }
-  const identities = [authority.source ?? authority, authority.invocation].map((owner) => {
+  const identities = [authority.source ?? authority, authority.invocation].map((owner, index) => {
     if (!owner) {
       return null;
+    }
+    // A participation ceiling binds its own live fence, so those sends stay separate.
+    if (index === 1 && options.comparesInvocationPresence && !authority.participationCeiling) {
+      return "own";
     }
     let identity = operatorAuthorityIdentities.keys.get(owner);
     if (identity === undefined) {

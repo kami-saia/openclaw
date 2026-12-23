@@ -55,7 +55,15 @@ function resolveTurnAdoptionLifecycleDeliveryKey(
   return JSON.stringify([explicitOwnerKey, admissionOwnerKey]);
 }
 
-export function resolveFollowupAuthorizationKey(run: FollowupRun): string {
+type DeliveryKeyOptions = {
+  /** Sends from one source each hold their own invocation; compare that they do, not which. */
+  comparesInvocationPresence?: boolean;
+};
+
+export function resolveFollowupAuthorizationKey(
+  run: FollowupRun,
+  options: DeliveryKeyOptions = {},
+): string {
   const execution = run.run;
   return JSON.stringify([
     resolveRequesterPrincipalKey({
@@ -63,7 +71,7 @@ export function resolveFollowupAuthorizationKey(run: FollowupRun): string {
       messageChannel: run.originatingChannel,
       operatorAuthority: run.operatorAuthority,
     }),
-    resolveReplyOperatorAuthorityKey(run.operatorAuthority),
+    resolveReplyOperatorAuthorityKey(run.operatorAuthority, options),
     stableStringify(run.operatorAuthority?.participationCeiling ?? null),
     execution.senderId ?? "",
     execution.mcpRequesterProfileId ?? "",
@@ -102,7 +110,10 @@ export function resolveFollowupReplyDeliveryKey(run: InternalFollowupRun): strin
   ]);
 }
 
-export function resolveFollowupDeliveryStorageKey(run: FollowupRun): string {
+export function resolveFollowupDeliveryStorageKey(
+  run: FollowupRun,
+  options: DeliveryKeyOptions = {},
+): string {
   const execution = run.run;
   const provenance = execution.inputProvenance;
   return JSON.stringify([
@@ -110,7 +121,7 @@ export function resolveFollowupDeliveryStorageKey(run: FollowupRun): string {
     hasPreparedCurrentTurnImages(run),
     Boolean(run.userTurnTranscriptRecorder?.getPendingInputMessage?.()),
     run.originatingChatId ?? "",
-    resolveFollowupAuthorizationKey(run),
+    resolveFollowupAuthorizationKey(run, options),
     run.turnAdoptionLifecycle?.ownerKey ?? "",
     normalizeOptionalString(execution.runtimePolicySessionKey ?? execution.sessionKey) ?? "",
     execution.provider,
@@ -172,6 +183,7 @@ export function resolveFollowupDeliveryStorageKey(run: FollowupRun): string {
 export async function prepareNextDeliveryGroup(
   readItems: () => FollowupRun[],
   assertDrainCurrent: () => void,
+  options: DeliveryKeyOptions = {},
 ): Promise<{ items: FollowupRun[]; assertCurrent: () => void }> {
   const items = readItems().slice();
   const assertCurrent = () => {
@@ -222,7 +234,7 @@ export async function prepareNextDeliveryGroup(
         status && hasPersonalTools(item)
           ? resolveReplyToolAuthorityContext(item, undefined, status).capabilityProfile
           : undefined;
-      const storageKey = resolveFollowupDeliveryStorageKey(item);
+      const storageKey = resolveFollowupDeliveryStorageKey(item, options);
       const personalTargets = profile ? resolveReplyPersonalToolTargets(item, profile) : undefined;
       const key = JSON.stringify([
         storageKey,

@@ -22,8 +22,10 @@ import { createStubTool } from "../../agents/test-helpers/agent-tool-stubs.js";
 import { managedWorktrees, ManagedWorktreeService } from "../../agents/worktrees/service.js";
 import type { dispatchInboundMessage } from "../../auto-reply/dispatch.js";
 import type { executeAgentTurn } from "../../auto-reply/reply/agent-runner-execution.js";
+import { MessageInjectionWithdrawnError } from "../../auto-reply/reply/message-injection-authority.js";
 import { clearSessionQueues } from "../../auto-reply/reply/queue/cleanup.js";
 import { getFollowupQueueDepth } from "../../auto-reply/reply/queue/enqueue.js";
+import { getRuntimeConfig } from "../../config/io.js";
 import {
   loadSessionEntry,
   loadTranscriptEventsSync,
@@ -50,13 +52,14 @@ import { ensureGatewayOwnerProfile } from "../../state/user-profiles.js";
 import { initializeRepository } from "../server.sessions.create.projects.test-support.js";
 import { gatewayProfile } from "../server/client-fixtures.test-support.js";
 import { createOperatorWsClient } from "../server/ws-connection/authenticated-request-dispatch.test-support.js";
+import { resolveSessionMutationAuthorizationAsync } from "../session-sharing-authorization-async.js";
 import { dispatchInboundMessageMock, testState } from "../test-helpers.js";
 import {
   directSessionReq,
   setupGatewaySessionsHandlerTestHarness,
 } from "../test/server-sessions.test-helpers.js";
 import { loadRealChatDispatch, successfulChatTurn } from "./chat-send-authority.test-support.js";
-import type { GatewayClient } from "./types.js";
+import type { GatewayClient, GatewayRequestContext } from "./types.js";
 
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 const { createSessionStoreDir } = setupGatewaySessionsHandlerTestHarness();
@@ -717,6 +720,8 @@ async function runNativeBurst(
   signal: AbortSignal,
   options: {
     refuseFirst: false | "before-attempt" | "during-attempt";
+    /** The runtime takes every message, then Stop closes steering before any is saved. */
+    stopAfterAccept?: "session" | "run";
     /** How the turn is held while the burst arrives; a compaction restart detaches its backend. */
     hold?: "memory-save" | "restart";
     /** Decides how that hold ends. */
@@ -747,10 +752,12 @@ async function runNativeBurst(
   const settled = new Map(texts.map((_, index) => ["native-burst-" + index, createDeferred()]));
   const received: Array<{ text: string; timing: string | undefined }> = [];
   const later: string[] = [];
+  const permissionReleases: Array<() => void> = [];
   let refusing = options.refuseFirst === "before-attempt";
   let declineNext = options.refuseFirst === "during-attempt";
   const attempted = createDeferred();
   const decline = createDeferred();
+  const closed = createDeferred();
   let operation: ReplyOperation | undefined;
   let backend: Parameters<ReplyOperation["attachBackend"]>[0] | undefined;
   let firstRunId = "";
@@ -773,7 +780,7 @@ async function runNativeBurst(
       supportsTranscriptCommitWait: true,
       terminalReplyExpectation: followupRun.run.terminalReplyExpectation,
       toolAuthorityFingerprint: operation.bindToolAuthorityRoute(followupRun.run),
-      cancel: () => {},
+      cancel: () => closed.resolve(),
       messageInjectionV2: {
         version: 2,
         isAvailable: () => !refusing,
@@ -787,6 +794,13 @@ async function runNativeBurst(
           }
           received.push({ text, timing: injection?.steeringTiming });
           injection?.onQueueAccepted?.(true);
+          if (options.stopAfterAccept) {
+            await closed.promise;
+            throw new MessageInjectionWithdrawnError(
+              "active session stopped accepting steering",
+              "steering_closed",
+            );
+          }
           await injection?.userTurnTranscriptRecorder?.persistApproved();
         },
       },
@@ -821,11 +835,29 @@ async function runNativeBurst(
     }
     for (const [index, message] of texts.entries()) {
       const idempotencyKey = "native-burst-" + index;
-      const sent = await directSessionReq(
-        "chat.send",
-        { sessionKey: key, message, idempotencyKey },
-        request,
+      const params = { sessionKey: key, message, idempotencyKey };
+      // The live Gateway authorizes every send separately, so each carries its own permission.
+      const { authorization, error } = await resolveSessionMutationAuthorizationAsync({
+        client,
+        method: "chat.send",
+        requestParams: params,
+        context: { getRuntimeConfig } as GatewayRequestContext,
+      });
+      expect(error).toBeNull();
+      const retainForRun = expectDefined(authorization?.retainForRun, "run permission");
+      vi.spyOn(expectDefined(authorization, "authorization"), "retainForRun").mockImplementation(
+        () => {
+          const held = retainForRun();
+          const release = vi.fn(held?.release);
+          permissionReleases.push(release);
+          return { ...held!, release };
+        },
       );
+      const sent = await directSessionReq("chat.send", params, {
+        ...request,
+        sessionMutationAuthorization: expectDefined(authorization, "send authorization"),
+      });
+      authorization?.release?.();
       expect(sent).toMatchObject({ ok: true, payload: { status: "started" } });
       if (refusing) {
         await withinTest(expectDefined(settled.get(idempotencyKey), "dispatch").promise, signal);
@@ -846,6 +878,14 @@ async function runNativeBurst(
         received,
         request: (method, params) => directSessionReq(method, params, request),
       });
+    }
+    if (options.stopAfterAccept) {
+      await vi.waitFor(() => expect(received).toHaveLength(texts.length), 10_000);
+      const stopped =
+        options.stopAfterAccept === "session"
+          ? await directSessionReq("sessions.abort", { key }, request)
+          : await directSessionReq("chat.abort", { sessionKey: key, runId: firstRunId }, request);
+      expect(stopped).toMatchObject({ ok: true });
     }
     if (options.refuseFirst === "during-attempt") {
       await withinTest(attempted.promise, signal);
@@ -884,12 +924,18 @@ async function runNativeBurst(
       identities: [sessionKey],
     });
     decline.resolve();
+    closed.resolve();
     clearFixture(storePath, sessionKey);
     operation?.complete();
     releaseRun.resolve();
     await released;
     resetFixture(clients);
     testState.agentConfig = undefined;
+  }
+  // Every send held its own permission and gave it back exactly once.
+  expect(permissionReleases.length).toBeGreaterThanOrEqual(texts.length);
+  for (const release of permissionReleases) {
+    expect(release).toHaveBeenCalledOnce();
   }
 }
 
@@ -916,6 +962,12 @@ test.for(["before-attempt", "during-attempt"] as const)(
         finishFirstTurn();
         await vi.waitFor(() => expect(getFollowupQueueDepth(sessionKey)).toBe(0), 10_000);
         await vi.waitFor(async () => expect((await readPending()).items).toEqual([]), 10_000);
+        // The input row settles before the later turn records its prompt.
+        await vi.waitFor(() => {
+          for (const text of texts) {
+            expect(later.join("\n")).toContain(text);
+          }
+        }, 10_000);
         expect(later).toHaveLength(1);
         const positions = texts.map((text) => later[0]?.indexOf(text) ?? -1);
         expect(positions).not.toContain(-1);
@@ -981,6 +1033,37 @@ test.for([
         finishFirstTurn();
         await vi.waitFor(() => expect(getFollowupQueueDepth(sessionKey)).toBe(0), 10_000);
         await vi.waitFor(async () => expect((await readPending()).items).toEqual([]), 10_000);
+        // The input row settles before the later turn records its prompt.
+        await vi.waitFor(() => {
+          for (const text of texts) {
+            expect(later.join("\n")).toContain(text);
+          }
+        }, 10_000);
+        expect(later).toHaveLength(1);
+        for (const text of texts) {
+          expect(later[0]?.split(text)).toHaveLength(2);
+        }
+      },
+    );
+  },
+);
+
+test.for(["session", "run"] as const)(
+  "answers accepted native app messages in one later turn when Stop names the %s",
+  async (stopAfterAccept, { signal }) => {
+    await runNativeBurst(
+      signal,
+      { refuseFirst: false, stopAfterAccept },
+      async ({ texts, sessionKey, later, finishFirstTurn, readPending }) => {
+        finishFirstTurn();
+        await vi.waitFor(() => expect(getFollowupQueueDepth(sessionKey)).toBe(0), 10_000);
+        await vi.waitFor(async () => expect((await readPending()).items).toEqual([]), 10_000);
+        // The input row settles before the later turn records its prompt.
+        await vi.waitFor(() => {
+          for (const text of texts) {
+            expect(later.join("\n")).toContain(text);
+          }
+        }, 10_000);
         expect(later).toHaveLength(1);
         for (const text of texts) {
           expect(later[0]?.split(text)).toHaveLength(2);

@@ -49,6 +49,7 @@ type MailboxSelection = {
   priority: SessionControllerInput | undefined;
   sources: FollowupRun[];
   isSummary: boolean;
+  groupsAppInput: boolean;
   prepareDelivery: boolean;
 };
 
@@ -161,7 +162,10 @@ function selectSessionControllerMailbox(
     (isSummary || groupsAppInput || first.policy.mode === "collect"),
   );
   if (prepareDelivery && first.source) {
-    const context = resolveFollowupDeliveryStorageKey(first.source);
+    // The Gateway authorizes each send separately, so app messages never share an invocation.
+    // Every source is still admitted on its own before the grouped turn starts.
+    const keyOptions = { comparesInvocationPresence: groupsAppInput };
+    const context = resolveFollowupDeliveryStorageKey(first.source, keyOptions);
     const matchesGateway = captureGatewayScopeMatcher(getGatewayContextResolver(first));
     const candidates = isSummary ? summaries : mailbox.items;
     const start = candidates.indexOf(first.source);
@@ -184,7 +188,7 @@ function selectSessionControllerMailbox(
         input.withdrawalHolds ||
         !matchesGateway(input) ||
         runsAlone(candidate) ||
-        resolveFollowupDeliveryStorageKey(candidate) !== context
+        resolveFollowupDeliveryStorageKey(candidate, keyOptions) !== context
       ) {
         break;
       }
@@ -192,7 +196,7 @@ function selectSessionControllerMailbox(
     }
   }
   sources = sources.filter((source) => !isFollowupRunAborted(source));
-  return { first, priority, sources, isSummary, prepareDelivery };
+  return { first, priority, sources, isSummary, groupsAppInput, prepareDelivery };
 }
 
 export function pumpSessionControllerMailbox(mailbox: SessionControllerMailbox): void {
@@ -248,6 +252,7 @@ async function prepareSessionControllerMailboxSelection(
       current.first !== selection.first ||
       current.priority !== selection.priority ||
       current.isSummary !== selection.isSummary ||
+      current.groupsAppInput !== selection.groupsAppInput ||
       current.prepareDelivery !== selection.prepareDelivery ||
       selection.sources.some((source, index) => current.sources[index] !== source)
     ) {
@@ -268,7 +273,9 @@ async function prepareSessionControllerMailboxSelection(
         runWithGatewayDetachedWorkContinuation(
           () =>
             runOutsideAdmittedTurnScopes(() =>
-              prepareNextDeliveryGroup(() => selection.sources, assertCurrent),
+              prepareNextDeliveryGroup(() => selection.sources, assertCurrent, {
+                comparesInvocationPresence: selection.groupsAppInput,
+              }),
             ),
           "session:mailbox-preparation",
         ),
