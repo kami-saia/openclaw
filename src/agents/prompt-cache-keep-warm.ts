@@ -817,9 +817,7 @@ async function summarizeIdleSession(params: {
           : undefined,
       ),
       previousSummary: preparation.previousSummary,
-      historyDropped:
-        manager.startsAfterOmittedHistory() &&
-        !pathEntries.some((entry) => entry.type === "compaction"),
+      historyDropped: manager.startsAfterOmittedHistory(),
     },
     // Pinned schemas preserve the cache prefix. Only the turn that uses this
     // checkpoint knows which tools are callable, including deferred tools.

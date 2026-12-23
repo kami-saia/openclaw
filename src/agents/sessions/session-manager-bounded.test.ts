@@ -105,6 +105,40 @@ afterEach(() => {
   uuidQueue.length = 0;
 });
 
+it.each([
+  { boundary: "none", omitted: true },
+  { boundary: "compaction", omitted: false },
+  { boundary: "reset", omitted: true },
+] as const)(
+  "reports an omitted prefix unless a compaction covers it: $boundary",
+  async ({ boundary, omitted }) => {
+    const { scope, openWindow, appendText } = await createSessionScope("omitted-" + boundary);
+    await appendText("first", "user", "omitted");
+    await appendText("second", "assistant", "omitted reply", "first");
+    await appendText("third", "user", "kept", "second");
+    let parentId = "third";
+    if (boundary !== "none") {
+      parentId = "boundary";
+      await appendTranscriptEvent(scope, {
+        type: boundary,
+        id: parentId,
+        parentId: "third",
+        timestamp: new Date(3).toISOString(),
+        ...(boundary === "compaction"
+          ? { summary: "Earlier turns", firstKeptEntryId: "third", tokensBefore: 100 }
+          : { reason: "new" }),
+      });
+    }
+    await appendText("last", "assistant", "after", parentId);
+
+    const manager = openWindow(boundary === "none" ? 2 : 3);
+    const branch = manager.getBranch();
+    expect(branch.map((entry) => entry.id)).not.toContain("first");
+    expect(branch.some((entry) => entry.type === boundary)).toBe(boundary !== "none");
+    expect(manager.startsAfterOmittedHistory()).toBe(omitted);
+  },
+);
+
 it("keeps generated entry ids unique outside a bounded transcript tail", async () => {
   const { scope, openWindow, appendText } = await createSessionScope("bounded-id-session");
   await appendText("deadbeef", "user", "omitted");

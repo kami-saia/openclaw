@@ -678,9 +678,15 @@ export class SessionManagerCore extends SessionManagerNavigation {
     return count;
   }
 
+  /** True when loaded history starts mid-conversation and no compaction summary covers the gap. */
   startsAfterOmittedHistory(): boolean {
-    const first = this[sessionManagerReadTranscriptBranch]()[0];
-    return first !== undefined && (this.boundedParentIds.get(first.id) ?? null) !== null;
+    const branch = this[sessionManagerReadTranscriptBranch]();
+    const first = branch[0];
+    return (
+      first !== undefined &&
+      (this.boundedParentIds.get(first.id) ?? null) !== null &&
+      !branch.some((entry) => entry.type === "compaction")
+    );
   }
 
   getHistoryGuardLimits(defaultLimits: { maxBytes: number; maxEvents: number }) {

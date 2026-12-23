@@ -413,6 +413,8 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
     const pathEntries = hasCompactHandlers
       ? this.sessionManager.getBranch()
       : this.sessionManager[sessionManagerReadTranscriptBranch]();
+    // Read with the branch: a compaction handler may append before the summary request.
+    const historyDropped = this.sessionManager.startsAfterOmittedHistory();
     const entryByMessage = new Map<AgentMessage, { id: string }>();
     const entryBytes = options.historyGuard && measureStoredEntryBytes(pathEntries);
     const prepared = prepareAgentCompactionWork(
@@ -534,9 +536,7 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
             entryByMessage.get(message),
           ),
           previousSummary: preparation.previousSummary,
-          historyDropped:
-            this.sessionManager.startsAfterOmittedHistory() &&
-            !pathEntries.some((entry) => entry.type === "compaction"),
+          historyDropped,
         },
         toolNames: recoveryTools(),
         additionalInstructions: buildCoreCompactionInstructions(
