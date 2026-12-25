@@ -13,6 +13,7 @@ import {
   sandboxExecSpec,
 } from "./bash-tools.exec-env.test-support.js";
 import { prepareCoreToolPolicy } from "./prepared-tool-surface.js";
+import * as subagentSessionStore from "./subagents/spawn/subagent-session-store.js";
 
 const { mocks, EGRESS_ENV } = vi.hoisted(() => {
   const proxyUrl = ["http://openclaw:", "fixture-password", "@127.0.0.1:19090"].join("");
@@ -453,3 +454,36 @@ it.each(["gateway", "sandbox"] as const)(
     expect(mocks.proxyBindings).toEqual([]);
   },
 );
+
+it("reads the store again after a failed read, then keeps the result", async () => {
+  await writeEntries({ AWS_REGION: "eu-west-1" });
+  const read = vi
+    .spyOn(secretStore, "readSecretStoreExecEnvironment")
+    .mockRejectedValueOnce(new Error("Shared worker host failed"));
+  const tool = createExecTool({ host: "gateway", security: "full", ask: "off" });
+
+  await expect(execute(tool, "failed-read")).rejects.toThrow("Shared worker host failed");
+  await execute(tool, "retried-read");
+  await execute(tool, "kept-read");
+
+  expect(mocks.spawnInputs.at(-1)?.env?.AWS_REGION).toBe("eu-west-1");
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("reads session capabilities again after a failed read, then keeps the result", async () => {
+  await writeEntries({ AWS_REGION: "eu-west-1" });
+  const readStore = vi.spyOn(secretStore, "readSecretStoreExecEnvironment");
+  const readCapabilities = vi
+    .spyOn(subagentSessionStore, "withPreparedSessionCapabilityRead")
+    .mockRejectedValueOnce(new Error("Shared worker host failed"));
+  const tool = createExecTool({ host: "gateway", security: "full", ask: "off" });
+
+  await expect(execute(tool, "failed-read")).rejects.toThrow("Shared worker host failed");
+  expect(mocks.spawnInputs).toEqual([]);
+  await execute(tool, "retried-read");
+  await execute(tool, "kept-read");
+
+  expect(mocks.spawnInputs).toHaveLength(2);
+  expect(readCapabilities).toHaveBeenCalledTimes(2);
+  expect(readStore).toHaveBeenCalledOnce();
+});

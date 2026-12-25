@@ -111,7 +111,10 @@ export function createExecTool(defaults?: RunnerExecToolDefaults) {
         resolveStoredSubagentCapabilities(defaults?.runSessionKey ?? defaults?.sessionKey, {
           cfg: defaults?.config,
         }).depth > 0,
-    ));
+    ).catch((error: unknown) => {
+      subagentExecutionPromise = undefined;
+      throw error;
+    }));
   let storeEnvPromise: Promise<Readonly<SecretStoreExecEnvironment>> | undefined =
     defaults?.preparedStoreEnvironment === undefined
       ? undefined
@@ -119,13 +122,19 @@ export function createExecTool(defaults?: RunnerExecToolDefaults) {
   const resolveStoreEnv = () => {
     if (storeEnvPromise === undefined) {
       const context = captureOpenClawStateReadWorkerContext();
-      storeEnvPromise = import("../secrets/store/secret-store.js").then((store) =>
-        store.readSecretStoreExecEnvironment({
-          includeSecretSentinels: secretEgressEnabled,
-          excludeNames: preparedRunEnvironment.excludedStoreNames,
-          context,
-        }),
-      );
+      // Keep one snapshot per run, but never a failed read: the next command must retry it.
+      storeEnvPromise = import("../secrets/store/secret-store.js")
+        .then((store) =>
+          store.readSecretStoreExecEnvironment({
+            includeSecretSentinels: secretEgressEnabled,
+            excludeNames: preparedRunEnvironment.excludedStoreNames,
+            context,
+          }),
+        )
+        .catch((error: unknown) => {
+          storeEnvPromise = undefined;
+          throw error;
+        });
     }
     return storeEnvPromise;
   };
