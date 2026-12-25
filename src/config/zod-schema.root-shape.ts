@@ -243,6 +243,7 @@ export const OpenClawSchemaShape = {
       tabCleanup: z
         .strictObject({
           enabled: z.boolean().optional(),
+          stopIdleBrowser: z.boolean().optional(),
         })
         .optional(),
       extensionRelay: z

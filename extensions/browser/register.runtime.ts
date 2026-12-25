@@ -4,3 +4,4 @@ export { handleSessionBrowserGatewayRequest } from "./src/gateway/session-browse
 export { hasBrowserNodeHostWork, runBrowserProxyCommand } from "./src/node-host/invoke-browser.js";
 export { stopBrowserControlService } from "./src/control-service.js";
 export { collectBrowserSecurityAuditFindings } from "./src/security-audit.js";
+export { stopIdleBrowsers } from "./src/browser-control-state.js";

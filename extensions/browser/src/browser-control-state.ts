@@ -3,7 +3,10 @@ import { BrowserProfileUnavailableError } from "./browser/errors.js";
 import { getExtensionRelayModule } from "./browser/extension-relay.runtime.js";
 import { createBrowserRuntimeState, stopBrowserRuntime } from "./browser/runtime-lifecycle.js";
 import { type BrowserServerState, createBrowserRouteContext } from "./browser/server-context.js";
-import { isBrowserRuntimeRunning } from "./browser/server-context.lifecycle.js";
+import {
+  isBrowserRuntimeRunning,
+  stopIdleManagedBrowsers,
+} from "./browser/server-context.lifecycle.js";
 
 type BrowserControlOwner = "server" | "service";
 
@@ -38,6 +41,15 @@ export function withBrowserControlStart<T>(run: () => Promise<T>): Promise<T> {
 
 export function getBrowserControlState(): BrowserServerState | null {
   return state && isBrowserRuntimeRunning(state) ? state : null;
+}
+
+export async function stopIdleBrowsers(
+  params: Omit<Parameters<typeof stopIdleManagedBrowsers>[0], "state">,
+): Promise<void> {
+  const current = getBrowserControlState();
+  if (current) {
+    await stopIdleManagedBrowsers({ ...params, state: current });
+  }
 }
 
 export function hasBrowserControlWork(): boolean {

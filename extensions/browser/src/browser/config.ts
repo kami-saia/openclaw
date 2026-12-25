@@ -166,6 +166,7 @@ function resolveBrowserTabCleanupConfig(
     idleMinutes: DEFAULT_BROWSER_TAB_CLEANUP_IDLE_MINUTES,
     maxTabsPerSession: DEFAULT_BROWSER_TAB_CLEANUP_MAX_TABS_PER_SESSION,
     sweepMinutes: DEFAULT_BROWSER_TAB_CLEANUP_SWEEP_MINUTES,
+    stopIdleBrowser: raw?.stopIdleBrowser ?? false,
   };
 }
 

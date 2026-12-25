@@ -571,6 +571,7 @@ export function createProfileAvailability({
           );
         }
         adoptRunning(launched, signal);
+        actor.readPages = () => readCdpPages(MANAGED_CDP_READY_HTTP_TIMEOUT_MS);
         if (actor.addressWarmupOnly) {
           scheduleAddressWarmupExpiry(current, runtime, launched, () =>
             readCdpPages(MANAGED_CDP_READY_HTTP_TIMEOUT_MS, signal),

@@ -17,9 +17,10 @@ import { createProfileAvailability } from "./server-context.availability.js";
 import {
   assertProfileLifecycleContext,
   beginProfileTransition,
-  getProfileLifecycle,
   getOrCreateProfileRuntime,
+  getProfileLifecycle,
   isBrowserRuntimeRunning,
+  markProfileUsed,
   withProfileOperationLease,
 } from "./server-context.lifecycle.js";
 import { createProfileSelectionOps } from "./server-context.selection.js";
@@ -134,7 +135,7 @@ function createProfileContext(
       if (targetId === undefined) {
         await ensureBrowserAvailable({ signal: options?.signal });
       } else if (!options?.preserveWarmup) {
-        getProfileLifecycle(profileState).addressWarmupOnly = false;
+        markProfileUsed(profileState);
       }
       return await withLease(options?.signal, async (signal) => {
         if (

@@ -36,6 +36,11 @@ export function startTrackedBrowserTabCleanupTimer(params: {
     | null
     | Promise<ResolvedBrowserConfig | null>;
   isCurrent?: () => boolean;
+  stopIdleBrowsers?: (params: {
+    idleMs: number;
+    isCurrent: () => boolean;
+    onWarn: (message: string) => void;
+  }) => Promise<void>;
   onWarn: (message: string) => void;
 }): () => Promise<void> {
   let stopped = false;
@@ -66,8 +71,18 @@ export function startTrackedBrowserTabCleanupTimer(params: {
         maxTabsPerSession: cleanup.enabled ? cleanup.maxTabsPerSession : undefined,
         ordinaryCleanup: cleanup.enabled,
         sessionFilter: isPrimaryTrackedBrowserSessionKey,
-        ...params,
+        getResolvedBrowserConfig: params.getResolvedBrowserConfig,
+        isCurrent: params.isCurrent,
+        onWarn: params.onWarn,
       });
+      const isCurrent = () => !stopped && params.isCurrent?.() !== false;
+      if (cleanup.enabled && cleanup.stopIdleBrowser && isCurrent()) {
+        await params.stopIdleBrowsers?.({
+          idleMs: minutesToMs(cleanup.idleMinutes),
+          isCurrent,
+          onWarn: params.onWarn,
+        });
+      }
     })()
       .catch((error: unknown) => {
         params.onWarn(`failed to sweep tracked browser tabs: ${String(error)}`);

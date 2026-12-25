@@ -26,6 +26,7 @@ For the full key index and the other top-level config domains, see [Configuratio
     },
     tabCleanup: {
       enabled: true,
+      // stopIdleBrowser: true, // stop a headless managed browser that sits idle
     },
     extensionRelay: {
       allowLegacyAuth: true,
@@ -63,6 +64,13 @@ For the full key index and the other top-level config domains, see [Configuratio
   tabs after idle time or when a session exceeds its cap. Tracking applies only
   to tabs created by browser tool `action: "open"`; tabs opened by the user or
   with unknown ownership are never adopted. Disabling `tabCleanup` does not disable explicit session lifecycle cleanup.
+- `tabCleanup.stopIdleBrowser: true` also stops a headless managed browser after
+  two hours with nothing open but a blank tab. It is off by default and needs
+  `tabCleanup.enabled`. The next opened tab or untargeted
+  browser action starts it again; status checks and tab lists do not. Logins kept
+  only in session cookies may be lost. Any other open page keeps the browser
+  running, whoever opened it. Attached, remote, extension, and visible browsers
+  are never stopped. An external CDP client does not keep a blank browser running.
 - Host-local opens with a stable native CDP target and browser identity are
   stored in shared SQLite state and remain eligible across Gateway restarts for
   `/new` and session lifecycle cleanup. Native tool-facing CDP targets also

@@ -20,6 +20,7 @@ export type ResolvedBrowserTabCleanupConfig = {
   idleMinutes: number;
   maxTabsPerSession: number;
   sweepMinutes: number;
+  stopIdleBrowser?: boolean;
 };
 
 export type ResolvedBrowserConfig = {

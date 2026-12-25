@@ -351,6 +351,11 @@ function createLazyBrowserPluginService(
           const { getBrowserControlState } = await import("./src/browser-control-state.js");
           return getBrowserControlState()?.resolved ?? null;
         },
+        stopIdleBrowsers: async (params) => {
+          // Never load the browser service just to check whether it is idle.
+          const loaded = await loadBrowserRegistrationRuntimeModule.peek();
+          await loaded?.stopIdleBrowsers(params);
+        },
         onWarn: (message) => logger.warn(message),
       });
     },

@@ -189,6 +189,7 @@ describe("browser config", () => {
       idleMinutes: 120,
       maxTabsPerSession: 8,
       sweepMinutes: 5,
+      stopIdleBrowser: false,
     });
     expect(resolveProfile(resolved, resolved.defaultProfile)).toMatchObject({
       name: "openclaw",

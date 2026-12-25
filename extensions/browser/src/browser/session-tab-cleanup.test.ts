@@ -11,8 +11,8 @@ vi.mock("./session-tab-registry.js", () => ({ sweepTrackedBrowserTabs: sweep }))
 
 import { startTrackedBrowserTabCleanupTimer as startTimer } from "./session-tab-cleanup.js";
 
-function setCleanup(enabled: boolean) {
-  const config = { browser: { tabCleanup: { enabled } } };
+function setCleanup(enabled: boolean, stopIdleBrowser?: boolean) {
+  const config = { browser: { tabCleanup: { enabled, stopIdleBrowser } } };
   setRuntimeConfigSnapshot(config, config);
 }
 const tick = () => vi.advanceTimersByTimeAsync(300_000);
@@ -58,6 +58,23 @@ describe("session tab cleanup timer", () => {
         expect(sweep).toHaveBeenLastCalledWith(expect.objectContaining(disabled));
       }
     }
+    await stop();
+  });
+
+  it("stops idle browsers only when opted in and tab cleanup is on", async () => {
+    sweep.mockResolvedValue(0);
+    const stopIdleBrowsers = vi.fn(async () => {});
+    const stop = startTimer({ stopIdleBrowsers, onWarn: vi.fn() });
+    for (const [enabled, optIn, calls] of [
+      [true, undefined, 0],
+      [false, true, 0],
+      [true, true, 1],
+    ] as const) {
+      setCleanup(enabled, optIn);
+      await tick();
+      expect(stopIdleBrowsers).toHaveBeenCalledTimes(calls);
+    }
+    expect(stopIdleBrowsers).toHaveBeenCalledWith(expect.objectContaining({ idleMs: 7_200_000 }));
     await stop();
   });
 

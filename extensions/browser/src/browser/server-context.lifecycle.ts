@@ -28,6 +28,11 @@ type ProfileLifecycleActor = {
   tail: Promise<void>;
   starts: Map<string, Promise<void>>;
   addressWarmupOnly?: boolean;
+  /** When a sweep first saw only a blank page; any real use clears it. */
+  blankSince?: number;
+  readPages?: () => Promise<{ url: string }[]>;
+  /** Requests admitted before a transition but still waiting to take their lease. */
+  admissions: number;
   leases: Set<Promise<void>>;
   handles: Set<RunningChrome>;
   cleanupChromeMcp: string | undefined;
@@ -68,6 +73,7 @@ function createProfileLifecycleActor(): ProfileLifecycleActor {
     controller: new AbortController(),
     tail: Promise.resolve(),
     starts: new Map(),
+    admissions: 0,
     leases: new Set(),
     handles: new Set(),
     cleanupChromeMcp: undefined,
@@ -207,6 +213,7 @@ export function prepareAddressWarmupForStart(
   const actor = getProfileLifecycle(runtime);
   const pendingWarmup = actor.addressWarmupOnly && actor.starts.size > 0;
   actor.addressWarmupOnly = options?.prewarm === true;
+  actor.blankSince = undefined;
   if (options?.prewarm || !pendingWarmup || typeof options?.headless !== "boolean") {
     return undefined;
   }
@@ -224,6 +231,21 @@ export function prepareAddressWarmupForStart(
   return undefined;
 }
 
+export function markProfileUsed(runtime: ProfileRuntimeState): void {
+  const actor = getProfileLifecycle(runtime);
+  actor.addressWarmupOnly = false;
+  actor.blankSince = undefined;
+}
+
+function hasOnlyBlankPage(pages: readonly { url: string }[]): boolean {
+  return (
+    pages.length <= 1 &&
+    pages.every(({ url }) =>
+      ["about:blank", "chrome://newtab/", "chrome://new-tab-page/"].includes(url),
+    )
+  );
+}
+
 export function observeAddressWarmupPages(
   runtime: ProfileRuntimeState | undefined,
   pages: readonly { url: string }[],
@@ -235,11 +257,7 @@ export function observeAddressWarmupPages(
   if (!actor.addressWarmupOnly) {
     return false;
   }
-  actor.addressWarmupOnly =
-    pages.length <= 1 &&
-    pages.every(({ url }) =>
-      ["about:blank", "chrome://newtab/", "chrome://new-tab-page/"].includes(url),
-    );
+  actor.addressWarmupOnly = hasOnlyBlankPage(pages);
   return actor.addressWarmupOnly;
 }
 
@@ -273,6 +291,75 @@ export function scheduleAddressWarmupExpiry(
       );
     });
   }, 30_000).unref();
+}
+
+async function stopIdleManagedBrowser(params: {
+  state: BrowserServerState;
+  runtime: ProfileRuntimeState;
+  idleMs: number;
+  isCurrent: () => boolean;
+}): Promise<void> {
+  const { state, runtime, idleMs } = params;
+  const actor = getProfileLifecycle(runtime);
+  const { running } = runtime;
+  if (!running?.headless || !actor.readPages || !isLocalManagedProfile(runtime.profile)) {
+    return;
+  }
+  const canStop = () =>
+    params.isCurrent() &&
+    isBrowserRuntimeRunning(state) &&
+    state.profiles.get(runtime.profile.name) === runtime &&
+    runtime.running === running &&
+    actor.handles.size === 1 &&
+    !actor.terminal &&
+    !actor.blockedReason &&
+    actor.admissions === 0 &&
+    actor.starts.size === 0 &&
+    actor.leases.size === 0;
+  if (!canStop()) {
+    return;
+  }
+  const since = actor.blankSince;
+  const pages = await actor.readPages();
+  if (!hasOnlyBlankPage(pages)) {
+    actor.blankSince = undefined;
+    return;
+  }
+  // No await between this check and the transition, so no request can slip in between.
+  if (!canStop() || actor.blankSince !== since) {
+    return;
+  }
+  if (since === undefined) {
+    actor.blankSince = performance.now();
+    return;
+  }
+  if (performance.now() - since < idleMs) {
+    return;
+  }
+  await beginProfileTransition({ state, runtime, reason: "idle browser stop" });
+  createSubsystemLogger("browser").info(
+    `Stopped idle browser for profile "${runtime.profile.name}".`,
+  );
+}
+
+/** Stops our own headless browsers once they have shown only a blank page for idleMs. */
+export async function stopIdleManagedBrowsers(params: {
+  state: BrowserServerState;
+  idleMs: number;
+  isCurrent: () => boolean;
+  onWarn: (message: string) => void;
+}): Promise<void> {
+  for (const runtime of params.state.profiles.values()) {
+    try {
+      await stopIdleManagedBrowser({ ...params, runtime });
+    } catch (error) {
+      // An unread page list proves nothing about idleness, so the wait starts over.
+      getProfileLifecycle(runtime).blankSince = undefined;
+      params.onWarn(
+        `could not stop idle browser for profile "${runtime.profile.name}": ${String(error)}`,
+      );
+    }
+  }
 }
 
 export function releaseProfileHandle(runtime: ProfileRuntimeState, running: RunningChrome): void {
@@ -323,17 +410,24 @@ export async function withProfileOperationLease<T>(params: {
   const lifecycleSignal = actor.controller.signal;
   assertProfileCurrent(params);
   const waitForTail = () => waitForProfileOperation(actor.tail, params.signal);
-  if (actor.starts.size > 0 && isLocalManagedProfile(params.runtime.profile)) {
-    await waitForBrowserStartup(waitForTail);
-  } else {
-    await waitForTail();
+  let signal: AbortSignal;
+  let release: () => void;
+  actor.admissions += 1;
+  try {
+    if (actor.starts.size > 0 && isLocalManagedProfile(params.runtime.profile)) {
+      await waitForBrowserStartup(waitForTail);
+    } else {
+      await waitForTail();
+    }
+    signal =
+      params.ownership === "lifecycle"
+        ? lifecycleSignal
+        : combineSignals(lifecycleSignal, params.signal);
+    signal.throwIfAborted();
+    release = createLease(actor);
+  } finally {
+    actor.admissions -= 1;
   }
-  const signal =
-    params.ownership === "lifecycle"
-      ? lifecycleSignal
-      : combineSignals(lifecycleSignal, params.signal);
-  signal.throwIfAborted();
-  const release = createLease(actor);
   try {
     const leases = new Map(inherited);
     leases.set(params.runtime, { signal });
@@ -418,7 +512,7 @@ export function beginProfileTransition(
   actor.controller.abort(reason);
   actor.controller = new AbortController();
   actor.starts.clear();
-  actor.addressWarmupOnly = false;
+  markProfileUsed(params.runtime);
   if (params.terminal) {
     actor.terminal = params.terminal;
   }
